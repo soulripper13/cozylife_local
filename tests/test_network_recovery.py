@@ -677,3 +677,39 @@ def test_powered_poll_reconnects_when_existing_socket_drops_during_write():
             await server.wait_closed()
 
     asyncio.run(exercise())
+
+
+def test_fresh_powered_report_wins_over_older_failed_refresh():
+    """An old write failure must not undo state from the replacement reader."""
+    Coordinator = _load_coordinator()
+
+    async def exercise():
+        started = asyncio.Event()
+        finish = asyncio.Event()
+
+        async def request_properties(**_kwargs):
+            started.set()
+            await finish.wait()
+            return False
+
+        coordinator = object.__new__(Coordinator)
+        coordinator._uses_sensor_polling = False
+        coordinator.data = {"1": 0}
+        coordinator.last_update_success = True
+        coordinator.device = types.SimpleNamespace(
+            async_request_properties=request_properties,
+            last_properties_request_failure="TCP write: ConnectionResetError",
+        )
+
+        refresh = asyncio.create_task(coordinator._async_get_local_state())
+        await asyncio.wait_for(started.wait(), 1)
+        await coordinator._async_handle_device_message(
+            {"cmd": 2, "msg": {"data": {"1": 1}}}
+        )
+        finish.set()
+
+        assert await refresh == {"1": 1}
+        with pytest.raises(RuntimeError, match="TCP write: ConnectionResetError"):
+            await coordinator._async_get_local_state()
+
+    asyncio.run(exercise())
