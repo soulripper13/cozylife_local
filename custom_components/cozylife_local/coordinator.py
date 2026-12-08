@@ -561,9 +561,15 @@ class CozyLifeCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # lock long enough to delay a user control command.
         if not hasattr(self, "_powered_state_evidence_at"):
             self._powered_state_evidence_at = time.monotonic()
+        evidence_before_request = self._powered_state_evidence_at
         if not await self.device.async_request_properties(
             timeout=POWERED_DEVICE_AVAILABILITY_TIMEOUT_SECONDS
         ):
+            # A report can arrive on a replacement socket while the older
+            # request is still failing. Keep the newer availability evidence.
+            if self._powered_state_evidence_at > evidence_before_request:
+                return dict(self.data or {})
+
             detail = getattr(self.device, "last_properties_request_failure", None)
             raise UpdateFailed(
                 f"Failed to request state from CozyLife device ({detail})"
