@@ -15,7 +15,7 @@
   <br><br> 
   
   <a href="https://my.home-assistant.io/redirect/hacs_repository/?owner=soulripper13&repository=cozylife_local&category=integration">
-    <img src="https://my.home-assistant.io/badges/hacs_repository.svg" alt="Open in HACS">
+    <img src="https://my.home-assistant.io/badges/hacs_repository.svg" alt="Open Repository in Marketplace">
   </a>
   <a href="https://my.home-assistant.io/redirect/config_flow_start/?domain=cozylife_local">
     <img src="https://my.home-assistant.io/badges/config_flow_start.svg" alt="Add Integration">
@@ -68,32 +68,23 @@ Temperature/humidity device options include an optional four-sample median outli
 
 For complete, detailed instructions on onboarding new hardware, configuring your router, and optimizing your network, read our [Comprehensive Device Setup Guide](docs/SETUP_GUIDE.md).
 
-### Installation via HACS
+### Install from Marketplace
 
-1. **Add the custom repository**:
-   * Open **HACS** in Home Assistant ➔ Click **Integrations**.
-   * Click the three dots in the top-right corner ➔ Select **Custom repositories**.
-   * In the **Repository** field, paste: `https://github.com/soulripper13/cozylife_local`
-   * Select **Integration** under the Category dropdown ➔ Click **Add**.
+CozyLife Local is in the default Marketplace catalog.
 
-2. **Download Integration**:
-   * Click on the newly discovered **CozyLife Local** integration card.
-   * Click **Download** in the bottom-right corner and select the desired version.
-
-3. **Restart Home Assistant**:
-   * Navigate to `Settings` ➔ `System` ➔ Click `Restart` in the top right.
-
-CozyLife Local is installed through HACS as a custom repository. HACS normally offers stable releases; enable prereleases in HACS only when you intentionally want to test one.
+1. Use the **Open Repository** button above, or search for **CozyLife Local** in Marketplace.
+2. Select **Download** and choose the version you want to install. Enable pre-releases only if you want to test one.
+3. Restart Home Assistant.
 
 ### Manual installation
 
-Download the `cozylife_local.zip` asset from the chosen GitHub release, extract it into your Home Assistant configuration directory so that `custom_components/cozylife_local/manifest.json` exists, then restart Home Assistant. Manual installation does not receive HACS updates automatically.
+Download the `cozylife_local.zip` asset from the chosen GitHub release, extract it into your Home Assistant configuration directory so that `custom_components/cozylife_local/manifest.json` exists, then restart Home Assistant. Manual installation does not receive Marketplace updates automatically.
 
 ---
 
 ## Configuration
 
-Once HACS has completed installation and Home Assistant has restarted:
+Once Marketplace has completed installation and Home Assistant has restarted:
 
 1. Navigate to `Settings` ➔ `Devices & Services`.
 2. Click `+ ADD INTEGRATION` in the bottom-right.
@@ -106,7 +97,7 @@ The controller keeps one shared local UDP listener active. A supported Wi-Fi dev
 
 UDP discovery uses broadcasts, which do not cross subnets or VLANs. If a device lives in another subnet but Home Assistant can reach it on TCP/5555, open the integration flow again (or choose it from the first menu) and select **Add a device by IP address**. With **Auto-detect**, the integration reads the device's DID, PID, and DPIDs over TCP/5555 and creates its entry; the device must be online. For a sleeping temperature/humidity sensor, pick its model instead so the entry is created without waking it. Give such devices a static IP or DHCP reservation: discovery cannot follow an address change across subnets.
 
-When updating an existing installation, restart Home Assistant after HACS has installed the update. Do not remove a working CozyLife config entry merely to update it: removing an entry can discard Home Assistant's entity-registry continuity and history.
+When updating an existing installation, restart Home Assistant after Marketplace has installed the update. Do not remove a working CozyLife config entry merely to update it: removing an entry can discard Home Assistant's entity-registry continuity and history.
 
 ### Sleeping Environment Sensors
 
