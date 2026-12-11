@@ -28,7 +28,7 @@ To get the most out of your local smart home setup and avoid connection drops, f
 
 Before attempting to configure CozyLife Local, make sure you have:
 *   A fully functional **Home Assistant** instance.
-*   **HACS (Home Assistant Community Store)** installed, if you want managed installation and updates. Manual ZIP installation is also supported.
+*   **Marketplace** installed, if you want managed installation and updates. Manual ZIP installation is also supported.
 *   A Wi-Fi network compatible with your particular device. Many CozyLife Wi-Fi products use 2.4 GHz; follow the instructions for the hardware you own.
 *   Administrative access to your router if you want to create a DHCP reservation (optional, but useful for troubleshooting).
 *   The **CozyLife App** installed on your mobile phone (iOS or Android) for the initial Wi-Fi configuration.
