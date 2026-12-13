@@ -3457,3 +3457,22 @@ def test_new_relay_at_reused_address_is_offered_for_discovery():
         service._handle_device(candidate)
         create.assert_called_once()
         assert create.call_args.kwargs["data"]["device_id"] == "new-relay"
+
+
+def test_discovery_identity_suppression_preserves_existing_entries():
+    """Real IDs, ignored IDs, and sleeping placeholders remain deduplicated."""
+    discovery = _load_background_discovery()
+    entries = []
+    hass = types.SimpleNamespace(
+        config_entries=types.SimpleNamespace(async_entries=lambda _domain: entries),
+    )
+    service = discovery.CozyLifeBackgroundDiscovery(hass)
+    for data, unique_id, expected in (
+        ({"device_id": "relay", "ip_address": "192.0.2.1"}, "relay", True),
+        ({}, "relay", True),
+        ({"device_id": "sleeping_sensor_Z4tRml_192.0.2.126",
+          "ip_address": "192.0.2.126"}, "placeholder", True),
+        ({"device_id": "other", "ip_address": "192.0.2.126"}, "other", False),
+    ):
+        entries[:] = [_config_entry("Existing", data, unique_id)]
+        assert service._is_configured("relay", "192.0.2.126") is expected
