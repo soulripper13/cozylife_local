@@ -15,7 +15,7 @@ from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import discovery_flow
 
-from .const import DOMAIN
+from .const import DOMAIN, SLEEPING_SENSOR_ID_PREFIX
 from .cozylife_api import COZYLIFE_UDP_DISCOVERY_PORT, _get_sn
 
 _LOGGER = logging.getLogger(__name__)
@@ -264,7 +264,12 @@ class CozyLifeBackgroundDiscovery:
             # A sleeping sensor can be configured before it has supplied its
             # real DID. Its static configured address still identifies the
             # announcement as belonging to an existing entry.
-            or entry.data.get("ip_address") == ip_address
+            or (
+                entry.data.get("ip_address") == ip_address
+                and str(entry.data.get("device_id") or "").startswith(
+                    SLEEPING_SENSOR_ID_PREFIX
+                )
+            )
             for entry in self.hass.config_entries.async_entries(DOMAIN)
         )
 

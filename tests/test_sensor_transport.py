@@ -3437,3 +3437,42 @@ def test_legacy_reload_listener_reacts_only_to_options() -> None:
     scope["config_entries"].OptionsFlowWithReload = object()
     scope["_register_legacy_options_listener"](entry)
     entry.add_update_listener.assert_not_called()
+
+
+def test_new_relay_at_reused_address_is_offered_for_discovery():
+    """An old entry at the same address cannot hide another real device ID."""
+    discovery = _load_background_discovery()
+    old = _config_entry(
+        "Old device", {"device_id": "old-device", "ip_address": "192.0.2.126"},
+        "old-device",
+    )
+    hass = types.SimpleNamespace(
+        config_entries=types.SimpleNamespace(async_entries=lambda _domain: [old]),
+    )
+    service = discovery.CozyLifeBackgroundDiscovery(hass)
+    candidate = discovery.UdpDiscoveredDevice(
+        "new-relay", "192.0.2.126", "iy9fT1", "02",
+    )
+    with patch.object(discovery.discovery_flow, "async_create_flow") as create:
+        service._handle_device(candidate)
+        create.assert_called_once()
+        assert create.call_args.kwargs["data"]["device_id"] == "new-relay"
+
+
+def test_discovery_identity_suppression_preserves_existing_entries():
+    """Real IDs, ignored IDs, and sleeping placeholders remain deduplicated."""
+    discovery = _load_background_discovery()
+    entries = []
+    hass = types.SimpleNamespace(
+        config_entries=types.SimpleNamespace(async_entries=lambda _domain: entries),
+    )
+    service = discovery.CozyLifeBackgroundDiscovery(hass)
+    for data, unique_id, expected in (
+        ({"device_id": "relay", "ip_address": "192.0.2.1"}, "relay", True),
+        ({}, "relay", True),
+        ({"device_id": "sleeping_sensor_Z4tRml_192.0.2.126",
+          "ip_address": "192.0.2.126"}, "placeholder", True),
+        ({"device_id": "other", "ip_address": "192.0.2.126"}, "other", False),
+    ):
+        entries[:] = [_config_entry("Existing", data, unique_id)]
+        assert service._is_configured("relay", "192.0.2.126") is expected
