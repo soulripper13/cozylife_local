@@ -264,7 +264,10 @@ class CozyLifeBackgroundDiscovery:
             # A sleeping sensor can be configured before it has supplied its
             # real DID. Its static configured address still identifies the
             # announcement as belonging to an existing entry.
-            or entry.data.get("ip_address") == ip_address
+            or (
+                entry.data.get("ip_address") == ip_address
+                and str(entry.data.get("device_id") or "").startswith("sleeping_sensor_")
+            )
             for entry in self.hass.config_entries.async_entries(DOMAIN)
         )
 
