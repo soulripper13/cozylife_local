@@ -193,7 +193,7 @@ If you have completed setup but your devices keep dropping off or showing as `Un
 If your device is added but some entities are missing (e.g., a smart plug that doesn't show its metering data), we need to check the exact **Data Points (DPIDs)** the hardware reports.
 
 ### Step 1: Enable CozyLife Debug Logs
-Open the affected CozyLife Local config entry, choose **Configure**, and enable **Verbose integration debug logs**. Reproduce the issue, then turn the option off when finished.
+Open **Settings → Devices & services → CozyLife Local**, use its three-dot menu to **Enable debug logging**, and reproduce the issue. Disable debug logging from the same menu to download the log.
 
 The integration summarizes protocol shape and DPID names only. It intentionally omits local IP addresses, device IDs, and raw state values from its debug output. You may also use Home Assistant's normal logger configuration if required, but do not publish private network details.
 
