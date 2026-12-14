@@ -3332,15 +3332,10 @@ def test_options_flow_is_entry_scoped_and_preserves_saved_settings() -> None:
         return flow
 
     async def exercise() -> None:
-        controller = make_flow(
-            {"entry_type": "discovery_controller"}, {"enable_debug": True}
+        controller = types.SimpleNamespace(
+            data={"entry_type": "discovery_controller"}, options={"enable_debug": True}
         )
-        form = await controller.async_step_init()
-        assert set(form["data_schema"][0]) == {"enable_debug"}
-        assert form["data_schema"][1] == {"enable_debug": True}
-        assert (await controller.async_step_init({"enable_debug": False}))["data"] == {
-            "enable_debug": False,
-        }
+        assert config_flow.CozyLifeConfigFlow.async_get_options_flow(controller) is None
 
         sensor = make_flow(
             {"pid": "Z4tRml", "dpids": ["8", "4"]}, {"temperature_radius": 1.5},
@@ -3351,11 +3346,11 @@ def test_options_flow_is_entry_scoped_and_preserves_saved_settings() -> None:
         ):
             form = await sensor.async_step_init()
             assert set(form["data_schema"][0]) == {
-                "filter_outliers", "temperature_radius", "humidity_radius", "enable_debug",
+                "filter_outliers", "temperature_radius", "humidity_radius",
             }
             assert form["data_schema"][1]["temperature_radius"] == 1.5
             result = await sensor.async_step_init({"enable_debug": True})
-            assert result["data"] == {"temperature_radius": 1.5, "enable_debug": True}
+            assert result["data"] == {"temperature_radius": 1.5}
 
     asyncio.run(exercise())
 
@@ -3379,7 +3374,7 @@ def test_color_temperature_options_show_legacy_values_and_validate_range() -> No
 
         form = await flow.async_step_init()
         assert form["data_schema"][1] == {
-            "min_kelvin": 3000, "max_kelvin": 5500, "enable_debug": True,
+            "min_kelvin": 3000, "max_kelvin": 5500,
         }
         for maximum in (2500, 3000):
             form = await flow.async_step_init({"max_kelvin": maximum})
@@ -3387,12 +3382,12 @@ def test_color_temperature_options_show_legacy_values_and_validate_range() -> No
             assert form["data_schema"][1]["max_kelvin"] == maximum
         result = await flow.async_step_init({"max_kelvin": 6100})
         assert result["data"] == {
-            "min_kelvin": 3000, "max_kelvin": 6100, "enable_debug": True,
+            "min_kelvin": 3000, "max_kelvin": 6100,
         }
 
         entry.data["dpids"] = ["1", "4"]
         form = await flow.async_step_init()
-        assert set(form["data_schema"][0]) == {"enable_debug"}
+        assert set(form["data_schema"][0]) == set()
 
     with patch.object(
         config_flow, "classify_device",
