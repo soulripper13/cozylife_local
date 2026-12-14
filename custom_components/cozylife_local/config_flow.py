@@ -397,8 +397,10 @@ class CozyLifeConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     @callback
     def async_get_options_flow(
         config_entry: config_entries.ConfigEntry,
-    ) -> "CozyLifeOptionsFlow":
+    ) -> "CozyLifeOptionsFlow | None":
         """Create the options flow for this entry."""
+        if config_entry.data.get("entry_type") == DISCOVERY_CONTROLLER_ENTRY_TYPE:
+            return None
         return CozyLifeOptionsFlow()
 
 
@@ -417,7 +419,9 @@ class CozyLifeOptionsFlow(_OptionsFlowBase):
         """Edit the options available for this entry."""
         entry = self.config_entry
         schema_fields: dict[Any, Any] = {}
-        current = dict(entry.options)
+        current = {
+            key: value for key, value in entry.options.items() if key != "enable_debug"
+        }
         has_kelvin_options = False
         if entry.data.get("entry_type") != DISCOVERY_CONTROLLER_ENTRY_TYPE:
             pid = entry.data.get("pid")
@@ -448,10 +452,10 @@ class CozyLifeOptionsFlow(_OptionsFlowBase):
                     )
                 current.update(min_kelvin=minimum, max_kelvin=maximum)
 
-        schema_fields[vol.Optional("enable_debug", default=False)] = bool
         errors: dict[str, str] = {}
         if user_input is not None:
             options = {**current, **user_input}
+            options.pop("enable_debug", None)
             if has_kelvin_options and not valid_kelvin_range(
                 options["min_kelvin"], options["max_kelvin"]
             ):

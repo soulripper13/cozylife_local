@@ -37,20 +37,11 @@ _OBSOLETE_SCHEDULE_UNIQUE_ID_SUFFIXES = frozenset(
 )
 
 
-def _refresh_debug_logging(hass: HomeAssistant) -> None:
-    """Keep package debug logging enabled while any entry requests it."""
-    enabled_entry_ids = hass.data[DOMAIN].get(_DEBUG_ENTRY_IDS, set())
-    logging.getLogger(__package__).setLevel(
-        logging.DEBUG if enabled_entry_ids else logging.NOTSET
-    )
-
-
 def _remove_debug_entry(hass: HomeAssistant, entry_id: str) -> None:
-    """Drop one entry's debug opt-in and update the package logger."""
+    """Forget legacy debug bookkeeping without changing HA logger levels."""
     debug_entry_ids = hass.data.get(DOMAIN, {}).get(_DEBUG_ENTRY_IDS)
     if isinstance(debug_entry_ids, set):
         debug_entry_ids.discard(entry_id)
-    _refresh_debug_logging(hass)
 
 
 @callback
@@ -145,18 +136,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # Home Assistant calls async_setup before config entries, but retain this
     # harmless guard for direct setup/reload paths and isolated test harnesses.
     hass.data.setdefault(DOMAIN, {})
-    # Debug logging is package-wide. Track every opted-in entry so setting up
-    # a second, non-debug device cannot silently disable diagnostics for the
-    # first one.
-    debug_entry_ids = hass.data[DOMAIN].setdefault(_DEBUG_ENTRY_IDS, set())
-    if entry.options.get("enable_debug", False):
-        debug_entry_ids.add(entry.entry_id)
-    else:
-        debug_entry_ids.discard(entry.entry_id)
-    _refresh_debug_logging(hass)
-    if entry.options.get("enable_debug", False):
-        _LOGGER.debug("Debug logging enabled via entry options")
-
     discovery = hass.data[DOMAIN].get(DATA_DISCOVERY_SERVICE)
     if discovery is None or not discovery.is_running:
         try:
