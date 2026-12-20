@@ -47,6 +47,8 @@ class CozyLifeDevice:
         self._message_listener: Optional[Callable[[Dict[str, Any]], Any]] = None
         self._reader_task: Optional[asyncio.Task[None]] = None
         self._connection_generation = 0
+        self._probing_address = False
+        self._next_probe_at = 0.0
         self._connection_lock: Optional[asyncio.Lock] = None
         self._status_lock: Optional[asyncio.Lock] = None
         self._last_transport_error: Optional[str] = None
@@ -116,28 +118,52 @@ class CozyLifeDevice:
         """Receive every frame delivered by the device's persistent socket."""
         self._message_listener = listener
 
-    async def async_update_ip_address(self, ip_address: str) -> bool:
-        """Replace a discovered address and discard only the old TCP socket."""
-        if self._connection_lock is None:
-            self._connection_lock = asyncio.Lock()
-        async with self._connection_lock:
-            if ip_address == self._ip_address:
-                return False
-            # Check the candidate independently before retiring a working socket.
-            generation = self._connection_generation
-            if self._device_id:
-                candidate = CozyLifeDevice(ip_address, timeout=self._timeout)
-                try:
-                    info = await candidate._send_receive(CMD_INFO, {})
-                finally:
-                    await candidate.async_close()
+    async def async_update_ip_address(
+        self, ip_address: str, *, retry_sleeping: bool = False
+    ) -> bool:
+        """Verify changed addresses independently of the active transport."""
+        if ip_address == self._ip_address or self._probing_address:
+            return False
+        generation = self._connection_generation
+        identity = self._device_id, self._pid
+        if self._device_id:
+            self._probing_address = True
+            retry_delay = 1.0 if retry_sleeping else 5.0
+            try:
+                while True:
+                    delay = self._next_probe_at - time.monotonic()
+                    if delay > 0:
+                        if not retry_sleeping:
+                            return False
+                        await asyncio.sleep(delay)
+                    if generation != self._connection_generation:
+                        return False
+                    # Use the normal identity timeout, not the short status
+                    # connect budget. Preserve the known model's wire framing.
+                    candidate = CozyLifeDevice(ip_address)
+                    candidate._pid = self._pid
+                    try:
+                        info = await candidate._send_receive(CMD_INFO, {})
+                    finally:
+                        self._next_probe_at = time.monotonic() + retry_delay
+                        await candidate.async_close()
+                    retry_delay = min(10.0, retry_delay * 2)
+                    if info is not None or not retry_sleeping:
+                        break
                 if (
-                    generation != self._connection_generation
-                    or not isinstance(info, dict)
+                    not isinstance(info, dict)
                     or info.get("did") != self._device_id
                     or (self._pid and info.get("pid") != self._pid)
                 ):
                     return False
+            finally:
+                self._probing_address = False
+
+        if self._connection_lock is None:
+            self._connection_lock = asyncio.Lock()
+        async with self._connection_lock:
+            if generation != self._connection_generation or identity != (self._device_id, self._pid):
+                return False
             await self.async_close()
             self._ip_address = ip_address
         _LOGGER.info("CozyLife device address refreshed")

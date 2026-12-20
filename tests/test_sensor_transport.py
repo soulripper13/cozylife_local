@@ -1504,6 +1504,7 @@ def test_partial_powered_report_reads_only_missing_advertised_dpids() -> None:
             requested.append(dpids)
 
         coordinator = object.__new__(CozyLifeCoordinator)
+        coordinator._powered_report_count = 0
         coordinator._uses_sensor_polling = False
         coordinator.classification = types.SimpleNamespace(
             supports_switch_entities=True,
@@ -1553,6 +1554,7 @@ def test_partial_light_report_reads_catalogued_countdown() -> None:
             requested.append(dpids)
 
         coordinator = object.__new__(CozyLifeCoordinator)
+        coordinator._powered_report_count = 0
         coordinator._uses_sensor_polling = False
         coordinator.classification = types.SimpleNamespace(
             supports_switch_entities=False,
@@ -2494,6 +2496,7 @@ def test_powered_device_accepts_apk_style_async_state_report() -> None:
 
     async def exercise() -> None:
         coordinator = object.__new__(CozyLifeCoordinator)
+        coordinator._powered_report_count = 0
         coordinator._uses_sensor_polling = False
         coordinator.data = {"1": True, "11": 42}
         coordinator.device = types.SimpleNamespace(ip_address="10.0.0.44")
@@ -2575,6 +2578,7 @@ def test_sensor_udp_announcement_sends_one_status_request() -> None:
             async_send_status=send_status,
             async_update_ip_address=update_ip_address,
         )
+        coordinator.device.ip_address = entry.data["ip_address"]
         await coordinator.async_handle_discovered_address("10.0.0.115")
 
         assert updates == []
@@ -2664,6 +2668,7 @@ def test_powered_refresh_uses_the_apk_listener_path() -> None:
 
     async def exercise() -> None:
         coordinator = object.__new__(CozyLifeCoordinator)
+        coordinator._powered_report_count = 0
         coordinator._uses_sensor_polling = False
         coordinator.hass = object()
         requests = 0
@@ -2700,6 +2705,7 @@ def test_powered_refresh_marks_unavailable_only_when_its_local_request_fails() -
 
     async def exercise() -> None:
         coordinator = object.__new__(CozyLifeCoordinator)
+        coordinator._powered_report_count = 0
         coordinator._uses_sensor_polling = False
         coordinator.hass = object()
         requested = 0
@@ -2751,6 +2757,7 @@ def test_powered_udp_announcement_retries_unavailable_devices_with_rate_limit() 
             config_entries=types.SimpleNamespace(async_update_entry=update_entry)
         )
         coordinator._entry = entry
+        coordinator._powered_report_count = 0
         coordinator._uses_sensor_polling = False
         coordinator.device = types.SimpleNamespace()
         coordinator.last_update_success = True
@@ -2837,6 +2844,7 @@ def test_sensor_udp_announcement_sends_status_without_an_ip_change() -> None:
         coordinator.device.async_update_ip_address = update_ip_address
         coordinator.device.async_send_status = send_status
 
+        coordinator.device.ip_address = entry.data["ip_address"]
         await coordinator.async_handle_discovered_address("10.0.0.115")
 
         assert updates == []
