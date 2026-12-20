@@ -55,18 +55,13 @@ def test_debug_documentation_matches_safe_logging_contract() -> None:
         ).read_text(encoding="utf-8")
     )
 
-    description = strings["options"]["step"]["init"]["data_description"][
-        "enable_debug"
-    ]
-    translated_description = translation["options"]["step"]["init"][
-        "data_description"
-    ]["enable_debug"]
-
+    for resource in (strings, translation):
+        step = resource["options"]["step"]["init"]
+        assert "enable_debug" not in step["data"]
+        assert "enable_debug" not in step["data_description"]
+    assert "Enable debug logging" in setup
     assert "raw device handshakes" not in setup
-    assert "complete local packet handshakes" not in description
-    assert "protocol summaries and data point IDs" in description
-    assert "Review logs before sharing" in description
-    assert description == translated_description
+    assert "do not publish private network details" in setup
 
 
 def test_documented_repository_files_exist() -> None:

@@ -140,8 +140,7 @@ async def async_setup_entry(
 
     if not entities:
         _LOGGER.debug(
-            "Device %s has no supported binary sensor DPIDs, skipping binary sensor setup.",
-            coordinator.device.ip_address,
+            "Device has no supported binary sensor DPIDs, skipping binary sensor setup.",
         )
         return
 

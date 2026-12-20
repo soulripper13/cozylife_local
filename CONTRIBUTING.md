@@ -23,9 +23,9 @@ raw protocol/state payloads.
 
 ## Product-catalogue changes
 
-`custom_components/cozylife_local/model.json` is refreshed by an automated
-pull request. Do not treat a new or changed catalogue record as permission to
-invent an entity mapping. A contribution that adds or changes entity support
+`custom_components/cozylife_local/model.json` is maintained manually. Verify new products
+against a newer CozyLife APK and cite its version and product evidence.
+Do not treat a new or changed catalogue record as permission to invent an entity mapping. A contribution that adds or changes entity support
 must explain the DPID meaning and local transport evidence, update the relevant
 documentation, and add or update regression coverage.
 

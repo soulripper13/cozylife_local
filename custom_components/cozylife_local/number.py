@@ -36,8 +36,7 @@ async def async_setup_entry(
         return
 
     _LOGGER.debug(
-        "Device %s has no supported number DPIDs, skipping number setup.",
-        coordinator.device.ip_address,
+        "Device has no supported number DPIDs, skipping number setup.",
     )
 
 

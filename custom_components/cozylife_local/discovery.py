@@ -294,7 +294,6 @@ def classify_device(
 
     is_known_motor = bool(model_info and model_info.type_name.lower() == "motor")
     is_sensor_category = bool(model_info and model_info.type_name.lower() == "sensor")
-    is_outlet = False
     # Every APK-catalogued Wi-Fi home appliance exposes DPID 1 as the vendor
     # ``switch_power`` control.  Keep this distinct from electrical outlets:
     # Home Assistant should show a generic switch rather than falsely calling
@@ -364,6 +363,17 @@ def classify_device(
         and "2" in dpid_set
     )
     normalized_name = (model_name or "").lower()
+    # Metering alone does not distinguish a wall switch from a socket.
+    is_outlet = bool(
+        supports_switch_entities
+        and is_switch
+        and model_info
+        and model_info.network_type == "02"
+        and normalized_name in {
+            "smart socket", "metering socket", "measuring the socket",
+            "smart plug", "六路插板",
+        }
+    )
     has_video_state_profile = {"101", "102", "110", "112"} <= dpid_set
     is_video_intercom = bool(
         model_info

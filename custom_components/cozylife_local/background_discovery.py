@@ -51,7 +51,7 @@ class _ApkUdpDiscoveryProtocol(asyncio.DatagramProtocol):
     def __init__(self, found: Callable[[UdpDiscoveredDevice], None]) -> None:
         self._found = found
 
-    def datagram_received(self, data: bytes, _addr: tuple[str, int]) -> None:
+    def datagram_received(self, data: bytes, addr: tuple[str, int]) -> None:
         """Pass a valid DID/IP announcement to the shared cache."""
         try:
             frame = json.loads(data.decode("utf-8").split("\r\n", 1)[0])
@@ -62,7 +62,15 @@ class _ApkUdpDiscoveryProtocol(asyncio.DatagramProtocol):
                 return
             if not isinstance(ip_address, str):
                 return
-            ipaddress.IPv4Address(ip_address)
+            address = ipaddress.IPv4Address(ip_address)
+            if (
+                ip_address != addr[0]
+                or address.is_loopback
+                or address.is_multicast
+                or address.is_unspecified
+                or address.is_reserved
+            ):
+                return
         except (KeyError, TypeError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
             return
 
@@ -137,7 +145,7 @@ class CozyLifeBackgroundDiscovery:
             self._transport = None
 
     async def async_stop(self) -> None:
-        """Stop the shared socket when Home Assistant stops."""
+        """Stop the broadcaster and close the shared receive socket."""
         if self._broadcast_task is not None:
             self._broadcast_task.cancel()
             try:

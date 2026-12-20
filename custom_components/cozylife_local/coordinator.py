@@ -138,8 +138,11 @@ class CozyLifeCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.device.set_message_listener(self._async_handle_device_message)
         self._entry = entry
 
+    # Reports may arrive within one monotonic clock tick.
+    _powered_report_count = 0
+
     async def async_start_discovery(self) -> None:
-        """Start independent UDP discovery and serialized sensor requests.
+        """Start serialized sensor requests independently of shared UDP discovery.
 
         The APK daemon broadcasts command 0 every ten seconds to keep its own
         address cache current. The configured HA entry also keeps the APK's
@@ -150,10 +153,8 @@ class CozyLifeCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if getattr(self, "_closed", False):
             return
         if self._uses_sensor_polling:
-            await async_get_background_discovery(self.hass)
-            if getattr(self, "_closed", False):
-                return
-            if self._sensor_status_task is None:
+            # Entry setup owns UDP. TCP recovery also works without a listener.
+            if self._sensor_status_task is None or self._sensor_status_task.done():
                 self._sensor_status_task = self.hass.async_create_background_task(
                     self._async_request_sensor_status(),
                     "cozylife sensor status requests",
@@ -350,6 +351,7 @@ class CozyLifeCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if not received_state:
             return
         if not self._uses_sensor_polling:
+            self._powered_report_count += 1
             self._powered_state_evidence_at = time.monotonic()
         if self._uses_sensor_polling:
             from .measurement_filter import MeasurementFilter
@@ -383,17 +385,17 @@ class CozyLifeCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 return
             measurement_diagnostics = {
                 dpid: {
-                    "present": dpid in received_state,
-                    "type": type(received_state.get(dpid)).__name__,
+                    "present": dpid in state_data,
+                    "type": type(state_data.get(dpid)).__name__,
                     "valid": _is_valid_environment_measurement(
                         dpid,
-                        received_state.get(dpid),
+                        state_data.get(dpid),
                     ),
                 }
                 for dpid in ENVIRONMENT_SENSOR_MEASUREMENTS
             }
             _LOGGER.debug(
-                "Ignoring local environment report with invalid measurements: %s",
+                "Ignoring local environment report without usable measurements: %s",
                 measurement_diagnostics,
             )
             return
@@ -561,13 +563,13 @@ class CozyLifeCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # lock long enough to delay a user control command.
         if not hasattr(self, "_powered_state_evidence_at"):
             self._powered_state_evidence_at = time.monotonic()
-        evidence_before_request = self._powered_state_evidence_at
+        reports_before_request = self._powered_report_count
         if not await self.device.async_request_properties(
             timeout=POWERED_DEVICE_AVAILABILITY_TIMEOUT_SECONDS
         ):
             # A report can arrive on a replacement socket while the older
             # request is still failing. Keep the newer availability evidence.
-            if self._powered_state_evidence_at > evidence_before_request:
+            if self._powered_report_count != reports_before_request:
                 return dict(self.data or {})
 
             detail = getattr(self.device, "last_properties_request_failure", None)

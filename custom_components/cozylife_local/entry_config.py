@@ -30,12 +30,8 @@ def entry_kelvin_range(
 ) -> tuple[int, int]:
     """Prefer options, then legacy settings, then the model defaults."""
     default_min, default_max = default_kelvin_range(pid)
-    legacy_min = data.get("min_kelvin", DEFAULT_MIN_KELVIN)
-    legacy_max = data.get("max_kelvin", DEFAULT_MAX_KELVIN)
-    if legacy_min == DEFAULT_MIN_KELVIN:
-        legacy_min = default_min
-    if legacy_max == DEFAULT_MAX_KELVIN:
-        legacy_max = default_max
+    legacy_min = data.get("min_kelvin", default_min)
+    legacy_max = data.get("max_kelvin", default_max)
 
     minimum = options.get("min_kelvin", legacy_min)
     maximum = options.get("max_kelvin", legacy_max)

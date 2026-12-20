@@ -76,7 +76,7 @@ def test_initial_network_failure_requests_setup_retry():
             async_update_device_info=AsyncMock(side_effect=[False, True]),
             async_close=AsyncMock(), device_id="did", pid="pid",
             device_type_code="00", dpid=["1", "27", "29"])
-        coordinator = types.SimpleNamespace(async_start_discovery=AsyncMock(),
+        coordinator = types.SimpleNamespace(is_sensor=False, async_start_discovery=AsyncMock(),
                                              async_config_entry_first_refresh=AsyncMock())
         hass = types.SimpleNamespace(data={"cozylife_local": {}},
             async_create_task=asyncio.create_task,
@@ -711,5 +711,135 @@ def test_fresh_powered_report_wins_over_older_failed_refresh():
         assert await refresh == {"1": 1}
         with pytest.raises(RuntimeError, match="TCP write: ConnectionResetError"):
             await coordinator._async_get_local_state()
+
+    # Both the report and request can land in the same clock tick.
+    with patch("cozylife_local.coordinator.time", types.SimpleNamespace(monotonic=lambda: 42.0)):
+        asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("reply,expected", [
+    (None, False),
+    ({"did": "other", "pid": "plug"}, False),
+    ({"did": "same", "pid": "other"}, False),
+    ({"did": "same", "pid": "plug"}, True),
+])
+def test_changed_udp_address_requires_tcp_identity(reply, expected):
+    from unittest.mock import AsyncMock
+
+    Device = _load_api()
+
+    async def exercise():
+        device = Device("192.0.2.1")
+        device.restore_from_cache("same", "plug", "00", ["1"])
+        device.async_close = AsyncMock()
+        with patch.object(Device, "_send_receive", new_callable=AsyncMock,
+                          return_value=reply) as query:
+            assert not await device.async_update_ip_address("192.0.2.1")
+            query.assert_not_called()
+            assert await device.async_update_ip_address("192.0.2.2") is expected
+            query.assert_awaited_once_with(0, {})
+        assert device.ip_address == ("192.0.2.2" if expected else "192.0.2.1")
+        assert device.async_close.await_count == int(expected)
+
+    asyncio.run(exercise())
+
+
+def test_discovery_ownership_lasts_until_final_successful_unload():
+    from unittest.mock import AsyncMock, Mock
+
+    names = {"async_setup_entry", "_async_release_discovery", "async_unload_entry"}
+    nodes = [n for n in ast.parse((COMPONENT_DIR / "__init__.py").read_text()).body
+             if isinstance(n, ast.AsyncFunctionDef) and n.name in names]
+    scope = dict(HomeAssistant=object, ConfigEntry=object, DOMAIN="domain",
+                 DISCOVERY_CONTROLLER_ENTRY_TYPE="controller", PLATFORMS=[],
+                 DATA_DISCOVERY_SERVICE="service", DATA_DISCOVERY_LOCK="lock",
+                 _remove_debug_entry=Mock(), _async_load_entry=AsyncMock(return_value=True))
+    exec(compile(ast.Module(body=nodes, type_ignores=[]), "ownership", "exec"), scope)
+
+    async def exercise():
+        service = Mock(async_stop=AsyncMock())
+        data = {"lock": asyncio.Lock(), "service": service,
+                "device": Mock(async_close=AsyncMock())}
+        unload = AsyncMock(side_effect=[False, True])
+        hass = types.SimpleNamespace(data={"domain": data},
+            config_entries=types.SimpleNamespace(async_unload_platforms=unload))
+        device = types.SimpleNamespace(entry_id="device", data={})
+        controller = types.SimpleNamespace(entry_id="root", data={"entry_type": "controller"})
+        for entry in (controller, device):
+            assert await scope["async_setup_entry"](hass, entry)
+        assert await scope["async_unload_entry"](hass, controller)
+        assert not await scope["async_unload_entry"](hass, device)
+        service.async_stop.assert_not_called()
+        assert await scope["async_unload_entry"](hass, device)
+        service.async_stop.assert_awaited_once()
+        assert "service" not in data
+        data["service"] = service
+        scope["_async_load_entry"].side_effect = OSError()
+        with pytest.raises(OSError):
+            await scope["async_setup_entry"](hass, controller)
+        assert service.async_stop.await_count == 2
+
+    asyncio.run(exercise())
+
+
+def test_discovery_address_change_probes_only_identity_and_closes_probe():
+    """Check the actual command, response matching and probe socket lifetime."""
+    Device = _load_api()
+
+    async def exercise():
+        requests = []
+        closed = asyncio.Event()
+
+        async def peer(reader, writer):
+            try:
+                request = json.loads(await reader.readline())
+                requests.append(request)
+                response = {"cmd": 0, "res": 0, "sn": request["sn"],
+                            "msg": {"did": "relay", "pid": "h38t1p", "dtp": "00"}}
+                writer.write(json.dumps(response).encode() + b"\r\n")
+                await writer.drain()
+                assert await reader.read() == b""
+            finally:
+                writer.close()
+                await writer.wait_closed()
+                closed.set()
+
+        server = await asyncio.start_server(peer, "127.0.0.1", 0)
+        device = Device("192.0.2.1")
+        device.restore_from_cache("relay", "h38t1p", "00", ["1"])
+        async with server:
+            with patch("cozylife_local.cozylife_api.COZYLIFE_PORT",
+                       server.sockets[0].getsockname()[1]):
+                assert await device.async_update_ip_address("127.0.0.1")
+                await asyncio.wait_for(closed.wait(), 2)
+        assert [r["cmd"] for r in requests] == [0]
+        assert requests[0]["msg"] == {}
+        assert device.ip_address == "127.0.0.1"
+        assert not device.is_connected
+
+    asyncio.run(exercise())
+
+
+def test_unload_during_identity_probe_does_not_commit_address():
+    Device = _load_api()
+
+    async def exercise():
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def reply(*args):
+            started.set()
+            await release.wait()
+            return {"did": "relay", "pid": "h38t1p"}
+
+        device = Device("192.0.2.1")
+        device.restore_from_cache("relay", "h38t1p", "00", ["1"])
+        with patch.object(Device, "_send_receive", reply):
+            moving = asyncio.create_task(device.async_update_ip_address("192.0.2.2"))
+            await asyncio.wait_for(started.wait(), 2)
+            await device.async_close()
+            release.set()
+            assert not await moving
+        assert device.ip_address == "192.0.2.1"
 
     asyncio.run(exercise())

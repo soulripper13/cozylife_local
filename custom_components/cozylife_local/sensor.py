@@ -252,7 +252,7 @@ async def async_setup_entry(
 
     if not entities:
         _LOGGER.debug(
-            f"Device {coordinator.device.ip_address} has no supported sensor DPIDs, skipping sensor platform setup."
+            "Device has no supported sensor DPIDs, skipping sensor platform setup."
         )
         return
 

@@ -8,6 +8,7 @@ from homeassistant.core import CoreState, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryNotReady
 
 from .background_discovery import (
+    DATA_DISCOVERY_LOCK,
     DATA_DISCOVERY_SERVICE,
     async_get_background_discovery,
 )
@@ -119,20 +120,37 @@ async def async_setup(hass: HomeAssistant, _config: dict) -> bool:
 
     hass.data.setdefault(DOMAIN, {})
     _async_schedule_discovery_controller(hass)
-    try:
-        await async_get_background_discovery(hass)
-    except OSError as err:
-        # The listener is a discovery enhancement. Preserve already configured
-        # local entries when the OS cannot currently create a UDP socket; a
-        # later config-entry setup will retry it.
-        _LOGGER.warning("Unable to start shared CozyLife UDP discovery: %s", err)
-
     return True
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Set up CozyLife (New) from a config entry."""
+async def _async_release_discovery(hass: HomeAssistant, entry_id: str) -> None:
+    """Release the last owner's listener under the same lock as startup."""
+    data = hass.data[DOMAIN]
+    owners = data["discovery_owners"]
+    owners.discard(entry_id)
+    if owners or DATA_DISCOVERY_LOCK not in data:
+        return
+    async with data[DATA_DISCOVERY_LOCK]:
+        if not owners:
+            service = data.pop(DATA_DISCOVERY_SERVICE, None)
+            if service is not None:
+                await service.async_stop()
 
+
+async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Count entries still setting up as owners, including the controller."""
+    owners = hass.data.setdefault(DOMAIN, {}).setdefault("discovery_owners", set())
+    owners.add(entry.entry_id)
+    loaded = False
+    try:
+        loaded = await _async_load_entry(hass, entry)
+        return loaded
+    finally:
+        if not loaded:
+            await _async_release_discovery(hass, entry.entry_id)
+
+
+async def _async_load_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # Home Assistant calls async_setup before config entries, but retain this
     # harmless guard for direct setup/reload paths and isolated test harnesses.
     hass.data.setdefault(DOMAIN, {})
@@ -228,7 +246,7 @@ async def _async_setup_device_entry(hass, entry, device, discovery) -> bool:
     # Create a coordinator for this device
     coordinator = CozyLifeCoordinator(hass, device, entry)
     hass.data[DOMAIN][entry.entry_id] = coordinator
-    if discovery is not None:
+    if discovery is not None or coordinator.is_sensor:
         # Initialize before registration can route a cached announcement.
         # Publishing an empty update would mark the device healthy.
         coordinator.data = {}
@@ -250,7 +268,7 @@ async def _async_setup_device_entry(hass, entry, device, discovery) -> bool:
             )
     hass.async_create_task(coordinator.async_start_discovery())
 
-    if discovery is None:
+    if discovery is None and not coordinator.is_sensor:
         # Preserve a usable manual path if Home Assistant could not create the
         # UDP listener at all.
         await coordinator.async_config_entry_first_refresh()
@@ -271,6 +289,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload a config entry."""
     if entry.data.get("entry_type") == DISCOVERY_CONTROLLER_ENTRY_TYPE:
         _remove_debug_entry(hass, entry.entry_id)
+        await _async_release_discovery(hass, entry.entry_id)
         return True
 
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
@@ -283,4 +302,5 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             service.unregister_address(entry.data.get("ip_address", ""))
         await coordinator.async_close()
         _remove_debug_entry(hass, entry.entry_id)
+        await _async_release_discovery(hass, entry.entry_id)
     return unload_ok

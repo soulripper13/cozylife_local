@@ -65,9 +65,9 @@ class CozyLifeDevice:
         """Preserve legacy CRLF framing except for the tested sensor profile.
 
         h38t1p firmware requires CRLF for queries and writes (issue #91).
-        The APK writer's bare JSON is not a universal firmware contract.
+        The APK message constructor adds CRLF before the socket write.
         Unknown devices retain legacy framing during identity discovery.
-        Z4tRml retains the bare framing used in the ongoing sensor test.
+        Preserve the existing Z4tRml exception pending hardware comparison.
         """
         encoded = json.dumps(message, separators=(",", ":")).encode("utf8")
         return encoded if self._pid == "Z4tRml" else encoded + b"\r\n"
@@ -123,6 +123,21 @@ class CozyLifeDevice:
         async with self._connection_lock:
             if ip_address == self._ip_address:
                 return False
+            # Check the candidate independently before retiring a working socket.
+            generation = self._connection_generation
+            if self._device_id:
+                candidate = CozyLifeDevice(ip_address, timeout=self._timeout)
+                try:
+                    info = await candidate._send_receive(CMD_INFO, {})
+                finally:
+                    await candidate.async_close()
+                if (
+                    generation != self._connection_generation
+                    or not isinstance(info, dict)
+                    or info.get("did") != self._device_id
+                    or (self._pid and info.get("pid") != self._pid)
+                ):
+                    return False
             await self.async_close()
             self._ip_address = ip_address
         _LOGGER.info("CozyLife device address refreshed")
@@ -217,7 +232,7 @@ class CozyLifeDevice:
             self._writer = writer
             self._reader_task = asyncio.create_task(
                 self._read_frames(reader, writer),
-                name=f"cozylife-reader-{self._ip_address}",
+                name="cozylife-reader",
             )
             self._last_transport_error = None
             _RAW_LOGGER.debug("Connected persistent CozyLife socket")

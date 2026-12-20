@@ -51,7 +51,6 @@
       "init": {
         "title": "CozyLife Local options",
         "data": {
-          "enable_debug": "Enable debug logging",
           "filter_outliers": "Filter temperature and humidity outliers",
           "temperature_radius": "Temperature outlier radius (°C)",
           "humidity_radius": "Humidity outlier radius (percentage points)",
@@ -59,7 +58,6 @@
           "min_kelvin": "Minimum Kelvin (Warm White)"
         },
         "data_description": {
-          "enable_debug": "Include protocol summaries and data point IDs in the Home Assistant log. Review logs before sharing.",
           "filter_outliers": "Optional four-sample median filter. Rejected samples advance the window so sustained changes are eventually accepted. Duplicate or unidentified reports do not advance it. Disabled passes valid readings, including zero. Enable this option if you experience false-zero readings or other measurement spikes.",
           "min_kelvin": "Adjust the warmest color temperature limit (Kelvin) for this light bulb.",
           "max_kelvin": "Adjust the coolest color temperature limit (Kelvin) for this light bulb."
