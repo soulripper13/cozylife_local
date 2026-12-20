@@ -47,6 +47,8 @@ class CozyLifeDevice:
         self._message_listener: Optional[Callable[[Dict[str, Any]], Any]] = None
         self._reader_task: Optional[asyncio.Task[None]] = None
         self._connection_generation = 0
+        self._probing_address = False
+        self._next_probe_at = 0.0
         self._connection_lock: Optional[asyncio.Lock] = None
         self._status_lock: Optional[asyncio.Lock] = None
         self._last_transport_error: Optional[str] = None
@@ -65,9 +67,9 @@ class CozyLifeDevice:
         """Preserve legacy CRLF framing except for the tested sensor profile.
 
         h38t1p firmware requires CRLF for queries and writes (issue #91).
-        The APK writer's bare JSON is not a universal firmware contract.
+        The APK message constructor adds CRLF before the socket write.
         Unknown devices retain legacy framing during identity discovery.
-        Z4tRml retains the bare framing used in the ongoing sensor test.
+        Preserve the existing Z4tRml exception pending hardware comparison.
         """
         encoded = json.dumps(message, separators=(",", ":")).encode("utf8")
         return encoded if self._pid == "Z4tRml" else encoded + b"\r\n"
@@ -116,12 +118,51 @@ class CozyLifeDevice:
         """Receive every frame delivered by the device's persistent socket."""
         self._message_listener = listener
 
-    async def async_update_ip_address(self, ip_address: str) -> bool:
-        """Replace a discovered address and discard only the old TCP socket."""
+    async def async_update_ip_address(
+        self, ip_address: str, *, retry_sleeping: bool = False
+    ) -> bool:
+        """Verify changed addresses independently of the active transport."""
+        if ip_address == self._ip_address or self._probing_address:
+            return False
+        generation = self._connection_generation
+        identity = self._device_id, self._pid
+        if self._device_id:
+            self._probing_address = True
+            retry_delay = 1.0 if retry_sleeping else 5.0
+            try:
+                while True:
+                    delay = self._next_probe_at - time.monotonic()
+                    if delay > 0:
+                        if not retry_sleeping:
+                            return False
+                        await asyncio.sleep(delay)
+                    if generation != self._connection_generation:
+                        return False
+                    # Use the normal identity timeout, not the short status
+                    # connect budget. Preserve the known model's wire framing.
+                    candidate = CozyLifeDevice(ip_address)
+                    candidate._pid = self._pid
+                    try:
+                        info = await candidate._send_receive(CMD_INFO, {})
+                    finally:
+                        self._next_probe_at = time.monotonic() + retry_delay
+                        await candidate.async_close()
+                    retry_delay = min(10.0, retry_delay * 2)
+                    if info is not None or not retry_sleeping:
+                        break
+                if (
+                    not isinstance(info, dict)
+                    or info.get("did") != self._device_id
+                    or (self._pid and info.get("pid") != self._pid)
+                ):
+                    return False
+            finally:
+                self._probing_address = False
+
         if self._connection_lock is None:
             self._connection_lock = asyncio.Lock()
         async with self._connection_lock:
-            if ip_address == self._ip_address:
+            if generation != self._connection_generation or identity != (self._device_id, self._pid):
                 return False
             await self.async_close()
             self._ip_address = ip_address
@@ -217,7 +258,7 @@ class CozyLifeDevice:
             self._writer = writer
             self._reader_task = asyncio.create_task(
                 self._read_frames(reader, writer),
-                name=f"cozylife-reader-{self._ip_address}",
+                name="cozylife-reader",
             )
             self._last_transport_error = None
             _RAW_LOGGER.debug("Connected persistent CozyLife socket")

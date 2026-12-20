@@ -19,6 +19,7 @@ def test_silent_powered_writes_expire_and_real_state_restores_health():
 
     async def exercise():
         coordinator = object.__new__(Coordinator)
+        coordinator._powered_report_count = 0
         coordinator._uses_sensor_polling = False
         coordinator.device = types.SimpleNamespace(
             pid="v3sjfa", async_request_properties=AsyncMock(return_value=True)
@@ -76,7 +77,7 @@ def test_initial_network_failure_requests_setup_retry():
             async_update_device_info=AsyncMock(side_effect=[False, True]),
             async_close=AsyncMock(), device_id="did", pid="pid",
             device_type_code="00", dpid=["1", "27", "29"])
-        coordinator = types.SimpleNamespace(async_start_discovery=AsyncMock(),
+        coordinator = types.SimpleNamespace(is_sensor=False, async_start_discovery=AsyncMock(),
                                              async_config_entry_first_refresh=AsyncMock())
         hass = types.SimpleNamespace(data={"cozylife_local": {}},
             async_create_task=asyncio.create_task,
@@ -131,6 +132,7 @@ def test_powered_coordinator_recovers_state_after_network_outage():
         device.restore_from_cache("test-did", "test-powered", "00", list(state))
         coordinator = object.__new__(Coordinator)
         coordinator.device = device
+        coordinator._powered_report_count = 0
         coordinator._uses_sensor_polling = False
         coordinator._closed = False
         coordinator._sensor_status_task = None
@@ -410,6 +412,7 @@ def test_sleeping_sensor_silence_does_not_start_powered_watchdog():
 def test_separate_white_reports_supersede_cached_packed_white():
     Coordinator = _load_coordinator()
     coordinator = object.__new__(Coordinator)
+    coordinator._powered_report_count = 0
     coordinator._uses_sensor_polling = False
     coordinator.data = {"16": "FFFFFFFF01F4"}
     coordinator.async_set_updated_data = lambda data: setattr(coordinator, "data", data)
@@ -465,6 +468,7 @@ def test_powered_refresh_connect_budget(delay, should_connect):
         device.set_message_listener(reports.put_nowait)
         coordinator = object.__new__(Coordinator)
         coordinator.device = device
+        coordinator._powered_report_count = 0
         coordinator._uses_sensor_polling = False
         coordinator.data = {"1": 0}
         try:
@@ -596,6 +600,7 @@ def test_powered_request_logs_safe_failure_stage(stage, error, detail):
         device = Device(address)
         coordinator = object.__new__(Coordinator)
         coordinator.device = device
+        coordinator._powered_report_count = 0
         coordinator._uses_sensor_polling = False
         coordinator.data = {"1": 1}
         fail = True
@@ -693,6 +698,7 @@ def test_fresh_powered_report_wins_over_older_failed_refresh():
             return False
 
         coordinator = object.__new__(Coordinator)
+        coordinator._powered_report_count = 0
         coordinator._uses_sensor_polling = False
         coordinator.data = {"1": 0}
         coordinator.last_update_success = True
@@ -712,4 +718,249 @@ def test_fresh_powered_report_wins_over_older_failed_refresh():
         with pytest.raises(RuntimeError, match="TCP write: ConnectionResetError"):
             await coordinator._async_get_local_state()
 
+    # Both the report and request can land in the same clock tick.
+    with patch("cozylife_local.coordinator.time", types.SimpleNamespace(monotonic=lambda: 42.0)):
+        asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("reply,expected", [
+    (None, False),
+    ({"did": "other", "pid": "plug"}, False),
+    ({"did": "same", "pid": "other"}, False),
+    ({"did": "same", "pid": "plug"}, True),
+])
+def test_changed_udp_address_requires_tcp_identity(reply, expected):
+    from unittest.mock import AsyncMock
+
+    Device = _load_api()
+
+    async def exercise():
+        device = Device("192.0.2.1")
+        device.restore_from_cache("same", "plug", "00", ["1"])
+        device.async_close = AsyncMock()
+        with patch.object(Device, "_send_receive", new_callable=AsyncMock,
+                          return_value=reply) as query:
+            assert not await device.async_update_ip_address("192.0.2.1")
+            query.assert_not_called()
+            assert await device.async_update_ip_address("192.0.2.2") is expected
+            query.assert_awaited_once_with(0, {})
+        assert device.ip_address == ("192.0.2.2" if expected else "192.0.2.1")
+        assert device.async_close.await_count == int(expected)
+
     asyncio.run(exercise())
+
+
+def test_discovery_ownership_lasts_until_final_successful_unload():
+    from unittest.mock import AsyncMock, Mock
+
+    names = {"async_setup_entry", "_async_release_discovery", "async_unload_entry"}
+    nodes = [n for n in ast.parse((COMPONENT_DIR / "__init__.py").read_text()).body
+             if isinstance(n, ast.AsyncFunctionDef) and n.name in names]
+    scope = dict(HomeAssistant=object, ConfigEntry=object, DOMAIN="domain",
+                 DISCOVERY_CONTROLLER_ENTRY_TYPE="controller", PLATFORMS=[],
+                 DATA_DISCOVERY_SERVICE="service", DATA_DISCOVERY_LOCK="lock",
+                 _remove_debug_entry=Mock(), _async_load_entry=AsyncMock(return_value=True))
+    exec(compile(ast.Module(body=nodes, type_ignores=[]), "ownership", "exec"), scope)
+
+    async def exercise():
+        service = Mock(async_stop=AsyncMock())
+        data = {"lock": asyncio.Lock(), "service": service,
+                "device": Mock(async_close=AsyncMock())}
+        unload = AsyncMock(side_effect=[False, True])
+        hass = types.SimpleNamespace(data={"domain": data},
+            config_entries=types.SimpleNamespace(async_unload_platforms=unload))
+        device = types.SimpleNamespace(entry_id="device", data={})
+        controller = types.SimpleNamespace(entry_id="root", data={"entry_type": "controller"})
+        for entry in (controller, device):
+            assert await scope["async_setup_entry"](hass, entry)
+        assert await scope["async_unload_entry"](hass, controller)
+        assert not await scope["async_unload_entry"](hass, device)
+        service.async_stop.assert_not_called()
+        assert await scope["async_unload_entry"](hass, device)
+        service.async_stop.assert_awaited_once()
+        assert "service" not in data
+        data["service"] = service
+        scope["_async_load_entry"].side_effect = OSError()
+        with pytest.raises(OSError):
+            await scope["async_setup_entry"](hass, controller)
+        assert service.async_stop.await_count == 2
+
+    asyncio.run(exercise())
+
+
+def test_discovery_address_change_probes_only_identity_and_closes_probe():
+    """Check the actual command, response matching and probe socket lifetime."""
+    Device = _load_api()
+
+    async def exercise():
+        requests = []
+        closed = asyncio.Event()
+
+        async def peer(reader, writer):
+            try:
+                request = json.loads(await reader.readline())
+                requests.append(request)
+                response = {"cmd": 0, "res": 0, "sn": request["sn"],
+                            "msg": {"did": "relay", "pid": "h38t1p", "dtp": "00"}}
+                writer.write(json.dumps(response).encode() + b"\r\n")
+                await writer.drain()
+                assert await reader.read() == b""
+            finally:
+                writer.close()
+                await writer.wait_closed()
+                closed.set()
+
+        server = await asyncio.start_server(peer, "127.0.0.1", 0)
+        device = Device("192.0.2.1")
+        device.restore_from_cache("relay", "h38t1p", "00", ["1"])
+        async with server:
+            with patch("cozylife_local.cozylife_api.COZYLIFE_PORT",
+                       server.sockets[0].getsockname()[1]):
+                assert await device.async_update_ip_address("127.0.0.1")
+                await asyncio.wait_for(closed.wait(), 2)
+        assert [r["cmd"] for r in requests] == [0]
+        assert requests[0]["msg"] == {}
+        assert device.ip_address == "127.0.0.1"
+        assert not device.is_connected
+
+    asyncio.run(exercise())
+
+
+def test_unload_during_identity_probe_does_not_commit_address():
+    Device = _load_api()
+
+    async def exercise():
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def reply(*args):
+            started.set()
+            await release.wait()
+            return {"did": "relay", "pid": "h38t1p"}
+
+        device = Device("192.0.2.1")
+        device.restore_from_cache("relay", "h38t1p", "00", ["1"])
+        with patch.object(Device, "_send_receive", reply):
+            moving = asyncio.create_task(device.async_update_ip_address("192.0.2.2"))
+            await asyncio.wait_for(started.wait(), 2)
+            await device.async_close()
+            release.set()
+            assert not await moving
+        assert device.ip_address == "192.0.2.1"
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("outcome", ["wake", "mismatch", "unload"])
+def test_sleeping_address_probe_is_independent_and_bounded(outcome):
+    from unittest.mock import AsyncMock, Mock
+
+    Coordinator = _load_coordinator()
+    Device = _load_api()
+
+    async def exercise():
+        c = object.__new__(Coordinator)
+        c._uses_sensor_polling = True
+        c._closed = False
+        c._sensor_status_task = c._identity_refresh_task = None
+        c._entry = types.SimpleNamespace(data={"ip_address": "192.0.2.1"})
+        save = Mock()
+        c.hass = types.SimpleNamespace(
+            async_create_background_task=lambda coro, name: asyncio.create_task(coro),
+            config_entries=types.SimpleNamespace(async_update_entry=save),
+        )
+        c.device = Device("192.0.2.1", timeout=0.2)
+        c.device.restore_from_cache("sensor", "Z4tRml", "00", ["8"])
+        c.device.async_send_status = AsyncMock()
+        calls = []
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def query(candidate, cmd, payload):
+            calls.append(time.monotonic())
+            assert candidate._encode_message({"cmd": cmd}) == b'{"cmd":0}'
+            assert candidate._timeout == 3.0
+            started.set()
+            await release.wait()
+            if outcome == "mismatch":
+                return {"did": "another", "pid": "Z4tRml"}
+            if len(calls) == 1:
+                return None
+            return {"did": "sensor", "pid": "Z4tRml"}
+
+        with patch.object(Device, "_send_receive", query):
+            await c.async_handle_discovered_address("192.0.2.2")
+            await asyncio.wait_for(started.wait(), 2)
+            task = c._address_task
+            await c.async_handle_discovered_address("192.0.2.2")
+            assert c._address_task is task
+            assert not c.device._connection_lock or not c.device._connection_lock.locked()
+            assert c.device.ip_address == "192.0.2.1"
+            save.assert_not_called()
+            if outcome == "unload":
+                await c.async_close()
+                assert task.cancelled()
+            else:
+                release.set()
+                await asyncio.wait_for(task, 4)
+            if outcome == "wake":
+                assert len(calls) == 2 and calls[1] - calls[0] >= 0.95
+                save.assert_called_once_with(c._entry, data={"ip_address": "192.0.2.2"})
+                c.device.async_send_status.assert_awaited_once()
+                assert c.device.ip_address == "192.0.2.2"
+            else:
+                assert len(calls) == 1
+                save.assert_not_called()
+                assert c.device.ip_address == "192.0.2.1"
+            assert not c.device._probing_address
+
+    asyncio.run(exercise())
+
+
+def test_integer_measurement_keys_are_present_in_safe_diagnostics():
+    Coordinator = _load_coordinator()
+    c = object.__new__(Coordinator)
+    c._uses_sensor_polling = True
+    c.classification = types.SimpleNamespace(is_environment_sensor=True)
+    with patch("cozylife_local.coordinator._LOGGER.debug") as debug:
+        asyncio.run(c._async_handle_device_message({"msg": {"data": {8: 99999, 4: 99999}}}))
+        details = debug.call_args.args[1]
+        for key in ("8", "4"):
+            assert details[key] == {"present": True, "type": "int", "valid": False}
+
+
+def test_sensor_identity_reply_can_arrive_after_status_connect_budget():
+    Device = _load_api()
+
+    async def exercise():
+        wire = []
+
+        async def peer(reader, writer):
+            try:
+                raw = await reader.readuntil(b"}}")
+                wire.append(raw)
+                request = json.loads(raw)
+                await asyncio.sleep(0.3)
+                reply = {"cmd": 0, "res": 0, "sn": request["sn"],
+                         "msg": {"did": "sensor", "pid": "Z4tRml"}}
+                writer.write(json.dumps(reply).encode() + b"\r\n")
+                await writer.drain()
+                wire.append(await reader.read())
+            finally:
+                writer.close()
+                await writer.wait_closed()
+
+        server = await asyncio.start_server(peer, "127.0.0.1", 0)
+        device = Device("192.0.2.1", timeout=0.2)
+        device.restore_from_cache("sensor", "Z4tRml", "00", ["8"])
+        async with server:
+            with patch("cozylife_local.cozylife_api.COZYLIFE_PORT",
+                       server.sockets[0].getsockname()[1]):
+                assert await device.async_update_ip_address("127.0.0.1", retry_sleeping=True)
+                async with asyncio.timeout(2):
+                    while len(wire) < 2:
+                        await asyncio.sleep(0.01)
+        assert json.loads(wire[0])["cmd"] == 0
+        assert wire[1] == b""
+
+    asyncio.run(asyncio.wait_for(exercise(), 6))

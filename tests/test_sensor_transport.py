@@ -277,7 +277,7 @@ def test_setup_failure_and_cancellation_release_device_and_debug_state() -> None
 
     tree = ast.parse((COMPONENT_DIR / "__init__.py").read_text())
     setup = next(node for node in tree.body if isinstance(node, ast.AsyncFunctionDef)
-                 and node.name == "async_setup_entry")
+                 and node.name == "_async_load_entry")
     setup.returns = None
     for arg in setup.args.args:
         arg.annotation = None
@@ -302,7 +302,7 @@ def test_setup_failure_and_cancellation_release_device_and_debug_state() -> None
                          CozyLifeDevice=Mock(return_value=device), _async_setup_device_entry=fail)
         exec(compile(ast.Module(body=[setup], type_ignores=[]), "setup-test", "exec"), namespace)
         try:
-            await namespace["async_setup_entry"](hass, entry)
+            await namespace["_async_load_entry"](hass, entry)
             assert False, "setup should propagate failure"
         except type(error):
             pass
@@ -1233,24 +1233,33 @@ def test_status_write_dispatches_a_delayed_report_without_waiting() -> None:
     async def exercise() -> None:
         reports: list[dict] = []
 
+        release = asyncio.Event()
+        delivered = asyncio.Event()
+
+        def record(frame):
+            reports.append(frame)
+            delivered.set()
+
         async def handler(reader, writer) -> None:
             await _read_apk_tcp_request(reader)
-            await asyncio.sleep(0.25)
+            await release.wait()
             writer.write(b'{"cmd":2,"sn":"delayed","msg":{"data":{"1":true}}}\r\n')
             await writer.drain()
             writer.close()
             await writer.wait_closed()
 
         server = await asyncio.start_server(handler, "127.0.0.1", 5555)
-        device = CozyLifeDevice("127.0.0.1", timeout=0.2)
-        device.set_message_listener(reports.append)
+        device = CozyLifeDevice("127.0.0.1", timeout=1.0)
+        device.set_message_listener(record)
         try:
             assert await device.async_send_status()
-            await asyncio.sleep(0.3)
+            release.set()
+            await asyncio.wait_for(delivered.wait(), 2)
             assert reports == [
                 {"cmd": 2, "sn": "delayed", "msg": {"data": {"1": True}}}
             ]
         finally:
+            release.set()
             await device.async_close()
             server.close()
             await server.wait_closed()
@@ -1438,10 +1447,17 @@ def test_sensor_status_write_keeps_the_reader_for_an_async_report() -> None:
     async def exercise() -> None:
         reports: list[dict] = []
 
+        release = asyncio.Event()
+        delivered = asyncio.Event()
+
+        def record(frame):
+            reports.append(frame)
+            delivered.set()
+
         async def handler(reader, writer) -> None:
             request = await _read_apk_tcp_request(reader)
             assert request["msg"]["attr"] == [1]
-            await asyncio.sleep(0.03)
+            await release.wait()
             writer.write(b'{"cmd":10,"res":0,"msg":{"data":{"8":254,"4":44}}}\r\n')
             await writer.drain()
             await reader.read()
@@ -1450,13 +1466,15 @@ def test_sensor_status_write_keeps_the_reader_for_an_async_report() -> None:
 
         server = await asyncio.start_server(handler, "127.0.0.1", 5555)
         device = CozyLifeDevice("127.0.0.1", timeout=1.0)
-        device.set_message_listener(lambda frame: reports.append(frame))
+        device.set_message_listener(record)
         try:
             assert await device.async_send_status()
-            await asyncio.sleep(0.05)
+            release.set()
+            await asyncio.wait_for(delivered.wait(), 2)
             assert reports and reports[0]["cmd"] == 10
             assert device.is_connected
         finally:
+            release.set()
             await device.async_close()
             server.close()
             await server.wait_closed()
@@ -1486,6 +1504,7 @@ def test_partial_powered_report_reads_only_missing_advertised_dpids() -> None:
             requested.append(dpids)
 
         coordinator = object.__new__(CozyLifeCoordinator)
+        coordinator._powered_report_count = 0
         coordinator._uses_sensor_polling = False
         coordinator.classification = types.SimpleNamespace(
             supports_switch_entities=True,
@@ -1535,6 +1554,7 @@ def test_partial_light_report_reads_catalogued_countdown() -> None:
             requested.append(dpids)
 
         coordinator = object.__new__(CozyLifeCoordinator)
+        coordinator._powered_report_count = 0
         coordinator._uses_sensor_polling = False
         coordinator.classification = types.SimpleNamespace(
             supports_switch_entities=False,
@@ -1602,7 +1622,10 @@ def test_shared_apk_udp_cache_keeps_valid_device_identity_and_address() -> None:
     )
     protocol.datagram_received(
         b'{"msg":{"did":"plug-1","ip":"10.0.0.42"}}\r\n',
-        # The APK caches msg.ip, not the UDP sender address.
+        ("10.0.0.42", 6095),
+    )
+    protocol.datagram_received(
+        b'{"msg":{"did":"plug-1","ip":"10.0.0.43"}}',
         ("10.0.0.99", 6095),
     )
     protocol.datagram_received(
@@ -1985,7 +2008,7 @@ def test_property_write_succeeds_without_a_correlated_reply() -> None:
             await writer.wait_closed()
 
         server = await asyncio.start_server(handler, "127.0.0.1", 5555)
-        device = CozyLifeDevice("127.0.0.1", timeout=0.1)
+        device = CozyLifeDevice("127.0.0.1", timeout=1.0)
         try:
             assert await device.async_set_state({"1": False})
         finally:
@@ -2095,11 +2118,18 @@ def test_powered_property_query_uses_apk_listener_state_frame() -> None:
     CozyLifeDevice = _load_api()
 
     async def exercise() -> None:
+        release = asyncio.Event()
+        delivered = asyncio.Event()
+
+        def record(frame):
+            received.append(frame)
+            delivered.set()
+
         async def handler(reader, writer) -> None:
             request = await _read_apk_tcp_request(reader)
             assert request["cmd"] == 2
             assert request["msg"] == {"attr": [0]}
-            await asyncio.sleep(0.05)
+            await release.wait()
             writer.write(
                 (json.dumps({
                     "cmd": 2,
@@ -2112,16 +2142,18 @@ def test_powered_property_query_uses_apk_listener_state_frame() -> None:
             await writer.wait_closed()
 
         server = await asyncio.start_server(handler, "127.0.0.1", 5555)
-        device = CozyLifeDevice("127.0.0.1", timeout=0.01)
+        device = CozyLifeDevice("127.0.0.1", timeout=1.0)
         received: list[dict] = []
-        device.set_message_listener(received.append)
+        device.set_message_listener(record)
         try:
             assert await device.async_request_properties() is True
-            await asyncio.sleep(0.1)
+            release.set()
+            await asyncio.wait_for(delivered.wait(), 2)
             assert received == [
                 {"cmd": 2, "sn": "unrelated-state-event", "msg": {"data": {"28": 12}}}
             ]
         finally:
+            release.set()
             await device.async_close()
             server.close()
             await server.wait_closed()
@@ -2464,6 +2496,7 @@ def test_powered_device_accepts_apk_style_async_state_report() -> None:
 
     async def exercise() -> None:
         coordinator = object.__new__(CozyLifeCoordinator)
+        coordinator._powered_report_count = 0
         coordinator._uses_sensor_polling = False
         coordinator.data = {"1": True, "11": 42}
         coordinator.device = types.SimpleNamespace(ip_address="10.0.0.44")
@@ -2545,6 +2578,7 @@ def test_sensor_udp_announcement_sends_one_status_request() -> None:
             async_send_status=send_status,
             async_update_ip_address=update_ip_address,
         )
+        coordinator.device.ip_address = entry.data["ip_address"]
         await coordinator.async_handle_discovered_address("10.0.0.115")
 
         assert updates == []
@@ -2564,9 +2598,12 @@ def test_sensor_status_attempt_loop_is_independent_of_udp_announcements() -> Non
     async def exercise() -> None:
         coordinator = object.__new__(CozyLifeCoordinator)
         attempts: list[None] = []
+        repeated = asyncio.Event()
 
         async def send_status() -> bool:
             attempts.append(None)
+            if len(attempts) >= 2:
+                repeated.set()
             return True
 
         coordinator.hass = types.SimpleNamespace(
@@ -2583,11 +2620,13 @@ def test_sensor_status_attempt_loop_is_independent_of_udp_announcements() -> Non
         coordinator._sensor_status_task = None
         coordinator._identity_refresh_task = None
 
-        await coordinator.async_start_discovery()
+        with patch.object(coordinator_module, "async_get_background_discovery",
+                          side_effect=OSError("UDP unavailable")):
+            await coordinator.async_start_discovery()
         first_task = coordinator._sensor_status_task
         await coordinator.async_start_discovery()
         assert coordinator._sensor_status_task is first_task
-        await asyncio.sleep(0.01)
+        await asyncio.wait_for(repeated.wait(), 1)
         assert len(attempts) >= 2
 
         await coordinator.async_close()
@@ -2629,6 +2668,7 @@ def test_powered_refresh_uses_the_apk_listener_path() -> None:
 
     async def exercise() -> None:
         coordinator = object.__new__(CozyLifeCoordinator)
+        coordinator._powered_report_count = 0
         coordinator._uses_sensor_polling = False
         coordinator.hass = object()
         requests = 0
@@ -2665,6 +2705,7 @@ def test_powered_refresh_marks_unavailable_only_when_its_local_request_fails() -
 
     async def exercise() -> None:
         coordinator = object.__new__(CozyLifeCoordinator)
+        coordinator._powered_report_count = 0
         coordinator._uses_sensor_polling = False
         coordinator.hass = object()
         requested = 0
@@ -2716,6 +2757,7 @@ def test_powered_udp_announcement_retries_unavailable_devices_with_rate_limit() 
             config_entries=types.SimpleNamespace(async_update_entry=update_entry)
         )
         coordinator._entry = entry
+        coordinator._powered_report_count = 0
         coordinator._uses_sensor_polling = False
         coordinator.device = types.SimpleNamespace()
         coordinator.last_update_success = True
@@ -2802,6 +2844,7 @@ def test_sensor_udp_announcement_sends_status_without_an_ip_change() -> None:
         coordinator.device.async_update_ip_address = update_ip_address
         coordinator.device.async_send_status = send_status
 
+        coordinator.device.ip_address = entry.data["ip_address"]
         await coordinator.async_handle_discovered_address("10.0.0.115")
 
         assert updates == []
@@ -3077,6 +3120,7 @@ def test_schedule_entity_migration_removes_only_retired_entities() -> None:
     core.CoreState = types.SimpleNamespace(running="running")
 
     background_discovery = types.ModuleType("cozylife_local.background_discovery")
+    background_discovery.DATA_DISCOVERY_LOCK = "lock"
     background_discovery.DATA_DISCOVERY_SERVICE = "discovery"
     background_discovery.async_get_background_discovery = lambda _hass: None
     coordinator = types.ModuleType("cozylife_local.coordinator")
@@ -3471,3 +3515,23 @@ def test_discovery_identity_suppression_preserves_existing_entries():
     ):
         entries[:] = [_config_entry("Existing", data, unique_id)]
         assert service._is_configured("relay", "192.0.2.126") is expected
+
+
+def test_catalogue_outlets_exclude_wall_switches_and_appliances():
+    _load_api()
+    from cozylife_local.discovery import classify_device
+
+    assert classify_device("h38t1p", "00", ["1"]).is_outlet
+    for pid in ("iy9fT1", "FJGED5", "CJjAvl", "unknown"):
+        assert not classify_device(pid, "00", ["1", "28"]).is_outlet
+
+
+def test_fan_speed_never_writes_an_unscaled_gear():
+    tree = ast.parse((COMPONENT_DIR / "fan.py").read_text())
+    cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "CozyLifeFan")
+    method = next(n for n in cls.body if getattr(n, "name", None) == "_speed_dpid")
+    method.decorator_list = []
+    scope = {"_PERCENTAGE_SPEED_DPID": "4", "_THREE_SPEED_DPID": "9"}
+    exec(compile(ast.Module(body=[method], type_ignores=[]), "speed", "exec"), scope)
+    for ids, expected in [({"16"}, None), ({"16", "4"}, "4"), ({"16", "9"}, "9")]:
+        assert scope["_speed_dpid"](types.SimpleNamespace(_dpids=ids)) == expected

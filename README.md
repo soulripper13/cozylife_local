@@ -11,7 +11,7 @@
 <div align="center">
   <img src="https://raw.githubusercontent.com/soulripper13/cozylife_local/main/assets/hero_banner.jpeg" alt="CozyLife Local Hero Banner" width="100%">
   <br><br>
-  <strong>A premium, 100% local Home Assistant integration for CozyLife smart devices. Control your switches, lights, smart plugs, and environment sensors securely without any cloud dependency.</strong> 
+  <strong>A premium, 100% local Home Assistant integration for CozyLife smart devices. Control your switches, lights, smart plugs, and environment sensors without any cloud dependency.</strong>
   <br><br> 
   
   <a href="https://my.home-assistant.io/redirect/hacs_repository/?owner=soulripper13&repository=cozylife_local&category=integration">
@@ -23,6 +23,14 @@
 </div>
 
 ---
+
+## Local network security
+
+CozyLife devices accept unencrypted local commands on TCP port 5555 without
+authentication. Anyone with network access to that port may be able to control
+the device. Restrict access to trusted hosts and keep the port off the internet.
+Discovery checks the UDP sender address and verifies device and product IDs
+over TCP before moving a configured device. These identifiers can be imitated.
 
 ## Supported Local Capabilities
 
@@ -46,13 +54,13 @@ We are still looking for reports to expand coverage for:
 
 *   ⚡ **100% Local Control**: Zero reliance on the CozyLife cloud. All control commands and sensor status requests happen locally over your Wi-Fi network.
 *   📶 **Powered-Device Availability**: Supported powered devices are checked locally in the background and become unavailable after a physical power cut when they no longer respond. Normal controls remain independent of that background check.
-*   🔌 **Automatic Local Discovery**: One submitted CozyLife Local entry runs a shared UDP/6095 listener and sends APK-style `cmd:0` discovery broadcasts every 10 seconds. Home Assistant presents each newly announced device through its normal discovered-device card.
+*   🔌 **Automatic Local Discovery**: One submitted CozyLife Local entry runs a shared UDP/6095 listener and sends APK-style `cmd:0` discovery broadcasts every 10 seconds. Home Assistant presents each newly announced device through its normal discovered-device card. The shared listener stops when the last device or controller entry unloads.
 *   ⏱️ **Sleeping Sensor Wake Windows**: Supported sleeping temperature/humidity sensors use separate local status probes every 250 ms. This is independent of UDP discovery and is an attempt cadence—not a claim about the device's wake or reporting schedule.
 
-Local TCP commands retain CRLF termination by default, including initial identity discovery. The `h38t1p` plug requires this delimiter for both queries and controls. The tested `Z4tRml` sleeping sensor profile uses bare JSON writes. The app's writer alone does not establish framing requirements for every firmware.
+Local TCP commands retain CRLF termination by default, including initial identity discovery. The `h38t1p` plug requires this delimiter for both queries and controls. The existing `Z4tRml` sensor profile uses bare JSON. This exception differs from the CozyLife app’s CRLF framing.
 
 Temperature/humidity device options include an optional four-sample median outlier filter. Temperature radius is expressed in °C (default 2); humidity radius is in percentage points (default 10). Samples outside the radius of the preceding window median are held, but advance the raw-sample window so sustained real changes eventually become accepted. Duplicate sequence IDs and reports without sequence IDs cannot advance the window. The first valid sample initializes the filter without spike protection. Filtering is disabled by default and valid zero readings pass through. Users experiencing false zeros or other measurement spikes can enable Filter temperature and humidity outliers in the device options. Zero is treated like any other valid numeric reading. This is optional signal filtering, not an APK-defined validity rule or proof of independent physical sampling.
-*   📍 **Resilient Local Addressing**: Each device exposes its local IP diagnostically, and the shared listener refreshes known device addresses from APK-style announcements.
+*   📍 **Resilient Local Addressing**: Each device exposes its local IP diagnostically, and a changed address announced over UDP is verified over TCP against the known device and product IDs before it is saved.
 *   🧭 **Visible Device IP Diagnostics**: Exposes each configured device's local IP address as a diagnostic sensor in Home Assistant, making router checks and troubleshooting easier.
 *   🎛️ **Multi-Gang Switch Bitmasks**: Native, low-level bitmask control on DPID 1 ensures multi-gang rockers (e.g., double or triple rocker switches) act as individual, responsive entities.
 *   🧩 **Switch Option Controls**: Exposes Power-on State, LED Status, and overcurrent protection controls only where the individual device reports the required DPIDs.
@@ -154,7 +162,7 @@ The two APK-panel-verified AI-lamp profiles use this same local light entity.
 Supported Wi-Fi motor profiles create one native Home Assistant fan entity.
 
 *   **Power** (`DPID 1`)
-*   **Speed** using the reported speed profile (`DPID 16`, `4`, or `9`)
+*   **Speed** using percentage (`DPID 4`) or three levels (`DPID 9`). Gear-only DPID 16 has no verified scale.
 *   **Wind Mode** (`DPID 11`) when reported, including Normal, Natural, Sleep, Forest, Maternal and infant, and AI smart
 
 ### Sensors and Safety Devices

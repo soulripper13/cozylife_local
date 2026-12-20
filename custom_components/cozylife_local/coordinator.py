@@ -122,6 +122,9 @@ class CozyLifeCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._powered_followup_task: asyncio.Task[None] | None = None
         self._next_powered_udp_retry_at = 0.0
         self._closed = False
+        self._powered_report_count = 0
+        self._address_task: asyncio.Task[None] | None = None
+        self._candidate_ip: str | None = None
         if self._uses_sensor_polling:
             # A sleeping device must not let one unsuccessful local connection
             # monopolize the transport when its next UDP presence announcement
@@ -139,7 +142,7 @@ class CozyLifeCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._entry = entry
 
     async def async_start_discovery(self) -> None:
-        """Start independent UDP discovery and serialized sensor requests.
+        """Start serialized sensor requests independently of shared UDP discovery.
 
         The APK daemon broadcasts command 0 every ten seconds to keep its own
         address cache current. The configured HA entry also keeps the APK's
@@ -150,10 +153,8 @@ class CozyLifeCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if getattr(self, "_closed", False):
             return
         if self._uses_sensor_polling:
-            await async_get_background_discovery(self.hass)
-            if getattr(self, "_closed", False):
-                return
-            if self._sensor_status_task is None:
+            # Entry setup owns UDP. TCP recovery also works without a listener.
+            if self._sensor_status_task is None or self._sensor_status_task.done():
                 self._sensor_status_task = self.hass.async_create_background_task(
                     self._async_request_sensor_status(),
                     "cozylife sensor status requests",
@@ -175,10 +176,41 @@ class CozyLifeCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if remaining > 0:
                 await asyncio.sleep(remaining)
 
+    async def _async_verify_sensor_address(self, ip_address: str) -> None:
+        """Retain a single candidate across missed wakes without blocking polling."""
+        try:
+            async with asyncio.timeout(3600):
+                moved = await self.device.async_update_ip_address(
+                    ip_address, retry_sleeping=True
+                )
+        except TimeoutError:
+            return
+        if moved and not self._closed:
+            self.hass.config_entries.async_update_entry(
+                self._entry, data={**self._entry.data, "ip_address": ip_address}
+            )
+            await self.device.async_send_status()
+
     async def async_handle_discovered_address(self, ip_address: str) -> None:
         """Use an APK discovery reply to refresh this entry's local address."""
         if getattr(self, "_closed", False):
             return
+        if self._uses_sensor_polling:
+            task = getattr(self, "_address_task", None)
+            if task and not task.done():
+                if self._candidate_ip == ip_address:
+                    return
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+                if self._closed or self._address_task is not task:
+                    return
+            if ip_address != self.device.ip_address:
+                self._candidate_ip = ip_address
+                self._address_task = self.hass.async_create_background_task(
+                    self._async_verify_sensor_address(ip_address),
+                    "cozylife sensor address verification",
+                )
+                return
         moved = await self.device.async_update_ip_address(ip_address)
         if getattr(self, "_closed", False):
             return
@@ -311,6 +343,10 @@ class CozyLifeCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def async_close(self) -> None:
         """Release the device reader owned by this config entry."""
         self._closed = True
+        probe = getattr(self, "_address_task", None)
+        if probe and not probe.done():
+            probe.cancel()
+            await asyncio.gather(probe, return_exceptions=True)
         followup = getattr(self, "_powered_followup_task", None)
         if followup is not None:
             followup.cancel()
@@ -346,10 +382,12 @@ class CozyLifeCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if not isinstance(state_data, dict):
             return
 
-        received_state = {str(dpid): value for dpid, value in state_data.items()}
+        state_data = {str(dpid): value for dpid, value in state_data.items()}
+        received_state = state_data
         if not received_state:
             return
         if not self._uses_sensor_polling:
+            self._powered_report_count += 1
             self._powered_state_evidence_at = time.monotonic()
         if self._uses_sensor_polling:
             from .measurement_filter import MeasurementFilter
@@ -383,17 +421,17 @@ class CozyLifeCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 return
             measurement_diagnostics = {
                 dpid: {
-                    "present": dpid in received_state,
-                    "type": type(received_state.get(dpid)).__name__,
+                    "present": dpid in state_data,
+                    "type": type(state_data.get(dpid)).__name__,
                     "valid": _is_valid_environment_measurement(
                         dpid,
-                        received_state.get(dpid),
+                        state_data.get(dpid),
                     ),
                 }
                 for dpid in ENVIRONMENT_SENSOR_MEASUREMENTS
             }
             _LOGGER.debug(
-                "Ignoring local environment report with invalid measurements: %s",
+                "Ignoring local environment report without usable measurements: %s",
                 measurement_diagnostics,
             )
             return
@@ -561,13 +599,13 @@ class CozyLifeCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # lock long enough to delay a user control command.
         if not hasattr(self, "_powered_state_evidence_at"):
             self._powered_state_evidence_at = time.monotonic()
-        evidence_before_request = self._powered_state_evidence_at
+        reports_before_request = self._powered_report_count
         if not await self.device.async_request_properties(
             timeout=POWERED_DEVICE_AVAILABILITY_TIMEOUT_SECONDS
         ):
             # A report can arrive on a replacement socket while the older
             # request is still failing. Keep the newer availability evidence.
-            if self._powered_state_evidence_at > evidence_before_request:
+            if self._powered_report_count != reports_before_request:
                 return dict(self.data or {})
 
             detail = getattr(self.device, "last_properties_request_failure", None)

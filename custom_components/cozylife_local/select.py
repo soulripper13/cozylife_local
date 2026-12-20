@@ -67,8 +67,7 @@ async def async_setup_entry(
 
     if not coordinator.device.dpid:
         _LOGGER.debug(
-            "Device %s has no supported select DPIDs, skipping select setup.",
-            coordinator.device.ip_address,
+            "Device has no supported select DPIDs, skipping select setup.",
         )
         return
 
@@ -89,8 +88,7 @@ async def async_setup_entry(
         return
 
     _LOGGER.debug(
-        "Device %s has no supported select DPIDs, skipping select setup.",
-        coordinator.device.ip_address,
+        "Device has no supported select DPIDs, skipping select setup.",
     )
 
 

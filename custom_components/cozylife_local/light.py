@@ -76,8 +76,7 @@ async def async_setup_entry(
 
     if not coordinator.classification.is_light:
         _LOGGER.debug(
-            "Device %s (Type: %s, Source: %s) is not a light, skipping light platform setup.",
-            coordinator.device.ip_address,
+            "Device (Type: %s, Source: %s) is not a light, skipping light platform setup.",
             coordinator.classification.effective_type_code,
             coordinator.classification.source,
         )
@@ -254,11 +253,8 @@ class CozyLifeLight(CoordinatorEntity[CozyLifeCoordinator], LightEntity):
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the light on."""
-        # Match original integration where work mode is supported.
+        # A power-only command must preserve the selected scene.
         payload: Dict[str, Any] = {SWITCH: 1}
-
-        if WORK_MODE in self.coordinator.device.dpid:
-            payload[WORK_MODE] = 0
 
         if ATTR_BRIGHTNESS in kwargs and BRIGHT in self.coordinator.device.dpid:
             ha_brightness = kwargs[ATTR_BRIGHTNESS]
@@ -302,6 +298,9 @@ class CozyLifeLight(CoordinatorEntity[CozyLifeCoordinator], LightEntity):
             ha_kelvin = kwargs[ATTR_COLOR_TEMP_KELVIN]
             normalized_val = (ha_kelvin - self._min_kelvin) / (self._max_kelvin - self._min_kelvin)
             payload[TEMP] = round(max(0, min(1000, normalized_val * 1000)))
+
+        if len(payload) > 1 and WORK_MODE in self.coordinator.device.dpid:
+            payload.setdefault(WORK_MODE, 0)
 
         if await self.coordinator.device.async_set_state(payload):
             if (

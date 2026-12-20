@@ -55,7 +55,7 @@ Before attempting to configure CozyLife Local, make sure you have:
 
 ### Step 2.2: Assigning Static IPs / DHCP Reservations
 
-The integration sends local traffic to each device's current IP address. When a configured device makes a later UDP/6095 announcement, the shared discovery listener refreshes that address automatically. A DHCP reservation is therefore optional, not a requirement for normal address changes.
+The integration sends local traffic to each device's current IP address. For a known device on the same subnet, the UDP announcement must come from the advertised address. The integration checks the device and product IDs over TCP before saving a new address. If a sleeping sensor misses that check, the integration retries for up to one hour, backing off to ten seconds between attempts. It continues polling the saved address in the meantime. A different identity stops that attempt. If the sensor never answers the identity request, the address stays unchanged. A DHCP reservation is recommended for sleeping sensors.
 
 > [!TIP]
 > A **DHCP reservation** (also called a static IP reservation or IP binding) can still make router-side diagnosis easier, especially on networks that block broadcasts between segments.
@@ -159,7 +159,7 @@ If a compatible plug reports both DPID 26 (**Energy**) and DPID 42 (**Total ener
 
 CozyLife smart lights can range from basic dimmable warm white to fully addressable RGB strip lights.
 
-*   **Color Temp Settings**: For lights with color-temperature control, open the device entry's **Configure** dialog to adjust its Kelvin range. Model-specific defaults apply where available.
+*   **Color Temp Settings**: For lights with color-temperature control, open the device entry's **Configure** dialog to adjust its Kelvin range. Saved limits take priority over model defaults, including an explicit 2000–6500 K range.
 *   **Work Mode Management**: 
     *   Some lights require toggling the work mode (DPID 2) when moving between white light and RGB color.
     *   The integration features automatic state corrections. When you set an RGB color, it correctly preserves work mode states to prevent standard bulb firmware from glitching or flashing dark blue.

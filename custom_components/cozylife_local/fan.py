@@ -13,7 +13,6 @@ from .coordinator import CozyLifeCoordinator
 
 _POWER_DPID = "1"
 _PERCENTAGE_SPEED_DPID = "4"
-_GEAR_SPEED_DPID = "16"
 _THREE_SPEED_DPID = "9"
 _WIND_MODE_DPID = "11"
 _WIND_MODE_OPTIONS = {
@@ -60,7 +59,8 @@ class CozyLifeFan(CoordinatorEntity[CozyLifeCoordinator], FanEntity):
     @property
     def _speed_dpid(self) -> str | None:
         """Return the highest-fidelity speed control the model exposes."""
-        for dpid in (_GEAR_SPEED_DPID, _PERCENTAGE_SPEED_DPID, _THREE_SPEED_DPID):
+        # DPID 16 is a gear index with no verified model-specific scale.
+        for dpid in (_PERCENTAGE_SPEED_DPID, _THREE_SPEED_DPID):
             if dpid in self._dpids:
                 return dpid
         return None

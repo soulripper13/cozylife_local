@@ -24,7 +24,7 @@ and the panel's DPID read and write behavior for the proposed entities.
 | --- | --- | --- |
 | Electrical | Relay/outlet switching, metering, and documented plug options | APK catalogue and `electrician_en.md` |
 | Light | On/off, brightness, colour, colour temperature, countdown, and power-off-memory configuration when advertised | APK light transport and `light_en.md` |
-| Motor | Native fan power, documented percentage/gear speeds, and wind modes | APK catalogue and `motor_en.md` |
+| Motor | Native fan power, percentage and three-level speeds, and wind modes | APK catalogue and `motor_en.md` |
 | Sensor | Temperature, humidity, battery, contact, water leak, and the Wi-Fi multi-sensor's motion/contact profile | APK catalogue and `sensor_en.md` |
 | Home appliance | Documented DPID-1 `switch_power` as a generic switch | APK catalogue and `appliance_en.md` |
 | Energy storage | Battery status, battery level/temperature, total and documented branch input/output power, remaining times, fault code, and documented branch-output switches when advertised | APK catalogue and `battery_en.md` |
@@ -53,8 +53,7 @@ and the panel's DPID read and write behavior for the proposed entities.
 
 ## Product-audit boundary
 
-The bundled catalogue is refreshed separately from integration releases, so
-this document intentionally does not publish fixed profile counts. A profile
+Catalogue additions require manual review against a newer CozyLife APK. A profile
 is supported only where the current catalogue, APK/panel evidence, and local
 entity mapping agree. Catalogue refreshes do not automatically add entities.
 

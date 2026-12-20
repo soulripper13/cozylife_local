@@ -230,7 +230,23 @@ def test_saved_invalid_kelvin_options_fall_back_to_safe_endpoints():
     module = _light_module()
     assert module.entry_kelvin_range(
         "rju4K7", {"min_kelvin": 2000, "max_kelvin": 5500}, {"min_kelvin": 5500}
-    ) == (2700, 5500)
+    ) == (2000, 5500)
     assert module.entry_kelvin_range(
         "rju4K7", {"min_kelvin": 5000, "max_kelvin": 3000}, {"max_kelvin": 5000}
     ) == (2700, 6500)
+
+
+@pytest.mark.parametrize("pid", ["v3sjfa", "kHap0G", "legacy"])
+def test_plain_power_on_preserves_scene(pid):
+    light = _entity(_light_module(), {"1": 0, "2": 6}, pid=pid)
+    asyncio.run(light.async_turn_on())
+    light.coordinator.device.async_set_state.assert_awaited_once_with({"1": 1})
+    assert light.coordinator.data["2"] == 6
+
+
+def test_explicit_kelvin_endpoints_survive_model_defaults():
+    resolve = _light_module().entry_kelvin_range
+    saved = {"min_kelvin": 2000, "max_kelvin": 6500}
+    assert resolve("rju4K7", saved, {}) == (2000, 6500)
+    assert resolve("rju4K7", {}, saved) == (2000, 6500)
+    assert resolve("rju4K7", {}, {}) == (2700, 6500)
