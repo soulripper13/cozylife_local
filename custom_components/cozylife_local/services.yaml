@@ -1,9 +1,10 @@
 set_scene:
   name: Set scene
   description: >-
-    Play a free-form native scene on a CozyLife light: a rhythm plus
-    1-7 hex colours. Palettes of 4-6 colours are padded to 7, the only
-    colour counts the device accepts besides 1, 2 and 3.
+    Play a custom scene on a palette-capable light using a rhythm and
+    1–7 hex colours. Palettes of 4–6 colours repeat to fill seven slots.
+    On models with only one-, three- and seven-colour slots, a two-colour
+    palette repeats the first colour in the third slot.
   fields:
     entity_id:
       name: Entity
@@ -32,7 +33,7 @@ set_scene:
         object:
     speed:
       name: Speed
-      description: Scene speed, 10-1000.
+      description: Device speed from 10 to 1000 (500 equals 50%). Omit on lights without speed control.
       required: false
       selector:
         number:

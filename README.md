@@ -161,7 +161,7 @@ Compatible smart bulbs and light strips expose local light controls plus:
 *   **Effect speed** is shown as a percentage (1–100%). Changing brightness alone keeps the active effect on supported lights.
 *   **Work mode**, **Music effect** and **Microphone sensitivity** (1–10) depend on the model. Music uses the device microphone. The integration does not stream audio from a phone.
 *   **Power-on state** (Always on, Previous state or Always off) and **RGB order** appear as configuration selects on compatible lights.
-*   **`cozylife_local.set_scene`** sends a custom palette to compatible RGB lights. Supply a rhythm, one to seven hex colours and optionally the device speed (10–1000). Palettes of four to six colours repeat to fill seven slots. For numbered presets, use the light's effect selector instead.
+*   **`cozylife_local.set_scene`** sends a custom palette to compatible RGB lights. Supply a rhythm, one to seven hex colours and optionally the device speed (10–1000). Palettes of four to six colours repeat to fill seven slots. For numbered presets and Symphony scenes, use the light's effect selector instead. See the [custom palette example](docs/SETUP_GUIDE.md#custom-colour-palettes).
 
 The two APK-panel-verified AI-lamp profiles use this same local light entity.
 
