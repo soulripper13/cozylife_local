@@ -115,3 +115,32 @@ def test_scene_sequence_then_off_and_other_device_guard():
         ]
 
     asyncio.run(exercise())
+
+
+def test_unload_invalidates_inflight_and_queued_commands():
+    async def exercise():
+        device = _load_api()("127.0.0.1")
+        device._pid = "SMyw4R"
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def delayed_ack(cmd, payload):
+            started.set()
+            await release.wait()
+            return {}
+
+        device._send_receive = AsyncMock(side_effect=delayed_ack)
+        device._async_send = AsyncMock(return_value=True)
+        state = {"7": "10", "8": 500, "4": 700}
+        first = asyncio.create_task(device.async_set_symphony_scene(state))
+        await started.wait()
+        queued = asyncio.create_task(device.async_set_symphony_scene(state))
+        power = asyncio.create_task(device.async_set_state({"1": 0}))
+        await asyncio.sleep(0)
+        await device.async_close()
+        release.set()
+        assert await asyncio.gather(first, queued, power) == [False, False, False]
+        device._send_receive.assert_awaited_once_with(3, {"7": "10"})
+        device._async_send.assert_not_awaited()
+
+    asyncio.run(exercise())

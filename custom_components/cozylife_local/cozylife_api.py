@@ -680,7 +680,10 @@ class CozyLifeDevice:
         for the complete local TCP timeout.
         """
         if self._pid == "SMyw4R":
+            generation = self._connection_generation
             async with self._scene_lock:
+                if generation != self._connection_generation:
+                    return False
                 return await self._async_send(CMD_SET, attributes)
         return await self._async_send(CMD_SET, attributes)
 
@@ -688,11 +691,12 @@ class CozyLifeDevice:
         """Serialise the panel's acknowledged writes without replaying a partial scene."""
         if self._pid != "SMyw4R":
             return False
+        # An unload or address change invalidates commands already queued.
+        generation = self._connection_generation
         async with self._scene_lock:
-            generation = self._connection_generation
             for key in ("7", "8", "4" if state["4"] else "1"):
                 if generation != self._connection_generation:
                     return False
                 if await self._send_receive(CMD_SET, {key: state[key]}) is None:
                     return False
-            return True
+            return generation == self._connection_generation
