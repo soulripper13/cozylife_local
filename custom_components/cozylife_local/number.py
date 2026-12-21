@@ -7,7 +7,14 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DOMAIN, LIGHT_COUNTDOWN, PLUG_COUNTDOWN
+from .const import (
+    DOMAIN,
+    LIGHT_COUNTDOWN,
+    MIC_SENSITIVITY,
+    PLUG_COUNTDOWN,
+    SCENE,
+    SCENE_SPEED,
+)
 from .coordinator import CozyLifeCoordinator
 
 _LOGGER = logging.getLogger(__name__)
@@ -31,8 +38,16 @@ async def async_setup_entry(
         async_add_entities([CozyLifePlugCountdownNumber(coordinator)])
         return
 
-    if LIGHT_COUNTDOWN in dpids and coordinator.classification.is_light:
-        async_add_entities([CozyLifeLightCountdownNumber(coordinator)])
+    entities = []
+    if coordinator.classification.is_light:
+        if LIGHT_COUNTDOWN in dpids:
+            entities.append(CozyLifeLightCountdownNumber(coordinator))
+        if SCENE in dpids and SCENE_SPEED in dpids:
+            entities.append(CozyLifeSceneSpeedNumber(coordinator))
+        if MIC_SENSITIVITY in dpids:
+            entities.append(CozyLifeMicSensitivityNumber(coordinator))
+    if entities:
+        async_add_entities(entities)
         return
 
     _LOGGER.debug(
@@ -138,4 +153,104 @@ class CozyLifeLightCountdownNumber(CozyLifeCountdownNumberBase):
             dpid=LIGHT_COUNTDOWN,
             unique_suffix="countdown",
             device_kind="light",
+        )
+
+
+class CozyLifeLightNumberBase(
+    CoordinatorEntity[CozyLifeCoordinator],
+    NumberEntity,
+):
+    """Bounded numeric DPID control for CozyLife lights."""
+
+    _attr_has_entity_name = True
+    _attr_mode = NumberMode.SLIDER
+    _attr_native_step = 1
+
+    _dpid: str
+    _minimum: int
+    _maximum: int
+
+    def __init__(
+        self,
+        coordinator: CozyLifeCoordinator,
+        *,
+        dpid: str,
+        name: str,
+        unique_suffix: str,
+        icon: str,
+        minimum: int,
+        maximum: int,
+    ) -> None:
+        super().__init__(coordinator)
+        self._dpid = dpid
+        self._minimum = minimum
+        self._maximum = maximum
+        self._attr_name = name
+        self._attr_icon = icon
+        self._attr_native_min_value = minimum
+        self._attr_native_max_value = maximum
+        self._attr_unique_id = f"{coordinator.device.device_id}_{unique_suffix}"
+
+    @property
+    def device_info(self) -> DeviceInfo:
+        return DeviceInfo(
+            identifiers={(DOMAIN, self.coordinator.device.device_id)},
+            name=self.coordinator.device.device_model_name,
+            manufacturer="CozyLife",
+            model=self.coordinator.device.pid,
+        )
+
+    @property
+    def native_value(self) -> int | None:
+        raw = self.coordinator.data.get(self._dpid)
+        if raw is None or isinstance(raw, bool):
+            return None
+        try:
+            value = int(raw)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        if isinstance(raw, float) and raw != value:
+            return None
+        return value if self._minimum <= value <= self._maximum else None
+
+    async def async_set_native_value(self, value: float) -> None:
+        clamped = max(self._minimum, min(self._maximum, int(value)))
+        if await self.coordinator.device.async_set_state({self._dpid: clamped}):
+            self.coordinator.data[self._dpid] = clamped
+            self.async_write_ha_state()
+        else:
+            _LOGGER.warning("Failed to set CozyLife DPID %s", self._dpid)
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        self.async_write_ha_state()
+
+
+class CozyLifeSceneSpeedNumber(CozyLifeLightNumberBase):
+    """Speed shared by the native DPID 7 scene effects (10-1000)."""
+
+    def __init__(self, coordinator: CozyLifeCoordinator) -> None:
+        super().__init__(
+            coordinator,
+            dpid=SCENE_SPEED,
+            name="Effect speed",
+            unique_suffix="effect_speed",
+            icon="mdi:speedometer",
+            minimum=10,
+            maximum=1000,
+        )
+
+
+class CozyLifeMicSensitivityNumber(CozyLifeLightNumberBase):
+    """Microphone sensitivity for music modes (1-10)."""
+
+    def __init__(self, coordinator: CozyLifeCoordinator) -> None:
+        super().__init__(
+            coordinator,
+            dpid=MIC_SENSITIVITY,
+            name="Microphone sensitivity",
+            unique_suffix="mic_sensitivity",
+            icon="mdi:microphone",
+            minimum=1,
+            maximum=10,
         )

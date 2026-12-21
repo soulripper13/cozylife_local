@@ -13,7 +13,13 @@ TEMP = '3'
 BRIGHT = '4'
 HUE = '5'
 SAT = '6'
+SCENE = '7'               # native dynamic scene (see effects.py)
+SCENE_SPEED = '8'         # shared scene speed, 10-1000
+MIC_SENSITIVITY = '10'    # microphone sensitivity, 1-10
+RGB_ORDER = '11'          # RGB pin order enum, 0-5
 LIGHT_COUNTDOWN = '13'
+MUSIC_EFFECT = '15'       # music effect index, 0-3
+LIGHT_POWER_ON_STATE = '44'  # 0 always on, 1 keep last state, 2 always off
 
 # Sensor DPIDs (temperature/humidity sensor, PID=Z4tRml)
 SENSOR_TEMPERATURE = '8'   # raw value ÷ 10 = °C

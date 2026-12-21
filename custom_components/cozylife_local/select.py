@@ -9,8 +9,13 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import (
     DOMAIN,
+    LIGHT_POWER_ON_STATE,
+    MUSIC_EFFECT,
     PLUG_LED_STATUS,
     PLUG_POWER_ON_STATE,
+    RGB_ORDER,
+    SWITCH,
+    WORK_MODE,
 )
 from .coordinator import CozyLifeCoordinator
 from .switch_options import supported_dpids
@@ -43,6 +48,43 @@ AI_EXPRESSION_OPTIONS = {
 AI_EXPRESSION_VALUES = {
     value: option for option, value in AI_EXPRESSION_OPTIONS.items()
 }
+# Light DPID 2 work modes (verified on pid d50v0i).
+WORK_MODE_OPTIONS = {
+    "Static": 0,
+    "Scene": 1,
+    "Music (out)": 2,
+    "DIY": 3,
+    "Music (inc)": 4,
+}
+WORK_MODE_VALUES = {value: option for option, value in WORK_MODE_OPTIONS.items()}
+MUSIC_EFFECT_OPTIONS = {
+    "Music effect 1": 0,
+    "Music effect 2": 1,
+    "Music effect 3": 2,
+    "Music effect 4": 3,
+}
+MUSIC_EFFECT_VALUES = {
+    value: option for option, value in MUSIC_EFFECT_OPTIONS.items()
+}
+# Light DPID 44 semantics differ from the plug DPID 18 mapping above:
+# 0 = always on, 1 = keep last state, 2 = always off.
+LIGHT_POWER_ON_OPTIONS = {
+    "Always on": 0,
+    "Previous state": 1,
+    "Always off": 2,
+}
+LIGHT_POWER_ON_VALUES = {
+    value: option for option, value in LIGHT_POWER_ON_OPTIONS.items()
+}
+RGB_ORDER_OPTIONS = {
+    "GRB": 0,
+    "RGB": 1,
+    "GBR": 2,
+    "RBG": 3,
+    "BRG": 4,
+    "BGR": 5,
+}
+RGB_ORDER_VALUES = {value: option for option, value in RGB_ORDER_OPTIONS.items()}
 
 
 def _option_from_report(raw: object, options: dict[int, str]) -> str | None:
@@ -83,6 +125,16 @@ async def async_setup_entry(
         and "211" in (coordinator.device.dpid or [])
     ):
         entities.append(CozyLifeAiExpressionSelect(coordinator))
+    if coordinator.classification.is_light:
+        dpids = set(coordinator.device.dpid or [])
+        if WORK_MODE in dpids:
+            entities.append(CozyLifeWorkModeSelect(coordinator))
+        if MUSIC_EFFECT in dpids:
+            entities.append(CozyLifeMusicEffectSelect(coordinator))
+        if LIGHT_POWER_ON_STATE in dpids:
+            entities.append(CozyLifeLightPowerOnStateSelect(coordinator))
+        if RGB_ORDER in dpids:
+            entities.append(CozyLifeRgbOrderSelect(coordinator))
     if entities:
         async_add_entities(entities)
         return
@@ -230,3 +282,129 @@ class CozyLifeAiExpressionSelect(
     def _handle_coordinator_update(self) -> None:
         """Handle updated data from the coordinator."""
         self.async_write_ha_state()
+
+
+class CozyLifeLightSelectBase(
+    CoordinatorEntity[CozyLifeCoordinator],
+    SelectEntity,
+):
+    """Enum DPID selector for CozyLife lights."""
+
+    _attr_has_entity_name = True
+
+    _dpid: str
+    _options_map: dict[str, int]
+    _values_map: dict[int, str]
+    _also_turn_on: bool = False
+
+    def __init__(
+        self,
+        coordinator: CozyLifeCoordinator,
+        *,
+        dpid: str,
+        name: str,
+        unique_suffix: str,
+        options: dict[str, int],
+        icon: str,
+        config: bool = False,
+    ) -> None:
+        super().__init__(coordinator)
+        self._dpid = dpid
+        self._options_map = options
+        self._values_map = {value: option for option, value in options.items()}
+        self._attr_name = name
+        self._attr_icon = icon
+        self._attr_unique_id = f"{coordinator.device.device_id}_{unique_suffix}"
+        self._attr_options = list(options)
+        if config:
+            self._attr_entity_category = EntityCategory.CONFIG
+
+    @property
+    def device_info(self) -> DeviceInfo:
+        return DeviceInfo(
+            identifiers={(DOMAIN, self.coordinator.device.device_id)},
+            name=self.coordinator.device.device_model_name,
+            manufacturer="CozyLife",
+            model=self.coordinator.device.pid,
+        )
+
+    @property
+    def current_option(self) -> str | None:
+        return _option_from_report(
+            self.coordinator.data.get(self._dpid), self._values_map
+        )
+
+    async def async_select_option(self, option: str) -> None:
+        value = self._options_map[option]
+        payload = {self._dpid: value}
+        if self._also_turn_on:
+            payload[SWITCH] = 1
+        if await self.coordinator.device.async_set_state(payload):
+            self.coordinator.data.update(payload)
+            self.async_write_ha_state()
+        else:
+            _LOGGER.warning("Failed to set CozyLife DPID %s", self._dpid)
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        self.async_write_ha_state()
+
+
+class CozyLifeWorkModeSelect(CozyLifeLightSelectBase):
+    """DPID 2 work mode: static, scene, music or DIY."""
+
+    _also_turn_on = True
+
+    def __init__(self, coordinator: CozyLifeCoordinator) -> None:
+        super().__init__(
+            coordinator,
+            dpid=WORK_MODE,
+            name="Work mode",
+            unique_suffix="work_mode",
+            options=WORK_MODE_OPTIONS,
+            icon="mdi:palette",
+        )
+
+
+class CozyLifeMusicEffectSelect(CozyLifeLightSelectBase):
+    """DPID 15 music effect index."""
+
+    def __init__(self, coordinator: CozyLifeCoordinator) -> None:
+        super().__init__(
+            coordinator,
+            dpid=MUSIC_EFFECT,
+            name="Music effect",
+            unique_suffix="music_effect",
+            options=MUSIC_EFFECT_OPTIONS,
+            icon="mdi:music",
+        )
+
+
+class CozyLifeLightPowerOnStateSelect(CozyLifeLightSelectBase):
+    """DPID 44 behaviour when mains power returns."""
+
+    def __init__(self, coordinator: CozyLifeCoordinator) -> None:
+        super().__init__(
+            coordinator,
+            dpid=LIGHT_POWER_ON_STATE,
+            name="Power-on state",
+            unique_suffix="light_power_on_state",
+            options=LIGHT_POWER_ON_OPTIONS,
+            icon="mdi:power-plug",
+            config=True,
+        )
+
+
+class CozyLifeRgbOrderSelect(CozyLifeLightSelectBase):
+    """DPID 11 RGB pin order; only change if colours come out swapped."""
+
+    def __init__(self, coordinator: CozyLifeCoordinator) -> None:
+        super().__init__(
+            coordinator,
+            dpid=RGB_ORDER,
+            name="RGB order",
+            unique_suffix="rgb_order",
+            options=RGB_ORDER_OPTIONS,
+            icon="mdi:swap-horizontal",
+            config=True,
+        )

@@ -45,8 +45,13 @@ def _light_module():
                                        BRIGHTNESS="brightness", ONOFF="onoff"),
         color_hs_to_RGB=rgb, color_RGB_to_hs=hs,
         ATTR_HS_COLOR="hs_color", ATTR_BRIGHTNESS="brightness",
+        ATTR_EFFECT="effect",
+        LightEntityFeature=__import__("enum").IntFlag(
+            "LightEntityFeature", {"EFFECT": 4}
+        ),
         ATTR_COLOR_TEMP_KELVIN="color_temp_kelvin")
     exec((root / "const.py").read_text(), namespace)
+    exec((root / "effects.py").read_text(), namespace)
     from collections.abc import Mapping
 
     namespace["Mapping"] = Mapping
