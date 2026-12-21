@@ -269,3 +269,39 @@ def test_every_catalogue_effect_round_trips_through_its_profile():
             payload = profile.command(name, {"4": 800, "8": 500})
             assert profile.current(payload) == name, (pid, name)
             assert ("7" in payload) != ("19" in payload)
+
+
+@pytest.mark.parametrize(
+    "pid,ids",
+    [
+        *((pid, range(40, 55)) for pid in ("p5kz3r", "d95f60", "MIjZn9")),
+        *((pid, range(20, 38)) for pid in ("ldk0Pt", "ZsoddG", "5D9fVj")),
+        ("x7pywp", (*range(20, 38), 44)),
+    ],
+)
+def test_panel_scene_ids_and_companion_fields(pid, ids):
+    light = make_light(pid)
+    assert len(light.effect_list) == len(ids)
+    assert light._profile.speed == (ids[0] != 40)
+    assert not light._profile.music
+    for n, scene_id in enumerate(ids, 1):
+        asyncio.run(light.async_turn_on(effect=f"Scene {n}"))
+        light.coordinator.device.async_set_state.assert_awaited_with(
+            {"1": 1, "2": 1, "19": scene_id}
+        )
+        light.coordinator.data = {"2": "1", "19": str(scene_id)}
+        assert light.effect == f"Scene {n}"
+    light.coordinator.data["2"] = 5
+    assert light.effect is None
+
+
+def test_tree_priority_and_phone_mic_rhythm_strip():
+    for pid in ("waiWzq", "R9Dr5r"):
+        assert list(make_light(pid)._profile.indexes.values()) == [23, 33, 35, 38, 39]
+    light = make_light("Oohd8O")
+    assert not light._profile.music
+    asyncio.run(light.async_turn_on(effect="Jump Neon"))
+    data = light.coordinator.data
+    assert data["7"] == "0600A803E8FFFF013803E8FFFF00A803E8FFFF".ljust(86, "0")
+    assert data["8"] == 500
+    assert light.effect == "Jump Neon"

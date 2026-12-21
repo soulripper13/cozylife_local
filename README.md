@@ -155,6 +155,7 @@ Compatible smart bulbs and light strips expose local light controls plus:
 *   **Countdown** (`DPID 13`) exposed as the same seconds-based countdown number pattern used by compatible plugs
 *   **Power-off Memory** (`DPID 9`) as a configuration switch where reported
 *   **Light effects** depend on the device panel. Compatible RGB lights offer Gradient, Jump, Breathing and Strobe with seven palettes. Some bulbs also offer Good night, Reading, Work and Relax. DreamColor strips and matrix lights use numbered device presets.
+*   **Strip presets** include 15 HDMI scenes (p5kz3r, d95f60, MIjZn9), 18 RGBW scenes (ldk0Pt, ZsoddG, 5D9fVj) and 19 scenes on x7pywp. HDMI movie speed is separate from scene speed. The Oohd8O rhythm strip repeats the first colour of two-colour palettes to fit its three-colour setting.
 *   **Effect speed** is shown as a percentage (1–100%). Changing brightness alone keeps the active effect on supported lights.
 *   **Work mode**, **Music effect** and **Microphone sensitivity** (1–10) depend on the model. Music uses the device microphone. The integration does not stream audio from a phone.
 *   **Power-on state** (Always on, Previous state or Always off) and **RGB order** appear as configuration selects on compatible lights.

@@ -12,6 +12,7 @@ PALETTE = {
     "2021030310310002",
     "2021030515410003",
     "2021121015310059",
+    "2024071616460191",
 }
 MUSIC = {"2020101401111009", "2020101401112009", "2021030310310002", "2021121015310059"}
 DREAM = {"2020121211331234", "2021081318240040", "2021122711490064"}
@@ -35,7 +36,11 @@ class LightProfile:
         self.compact = device.pid == "d50v0i"
         self.floor = bool(panels & FLOOR)
         self.matrix = device.pid == "kHap0G" and "7" in ids
+        hdmi = "2022010814440069" in panels
+        self.rhythm_strip = "2024071616460191" in panels
         self.indexes = {}
+        # Only expose auxiliary music/wiring controls for verified profiles.
+        scene_only = False
         if "2" in ids and (self.matrix or "19" in ids):
             if self.matrix:
                 indices = range(60, 70)
@@ -45,6 +50,16 @@ class LightProfile:
                 indices = (23, 33, 35, 38, 39)
             elif panels & DREAM:
                 indices = range(20, 38)
+            elif hdmi:
+                indices = range(40, 55)
+                scene_only = True
+            elif "2023050816540130" in panels:
+                # Shared 0040 panel, phone microphone only. Tree takes priority.
+                indices = range(20, 38)
+                scene_only = True
+            elif "2021101811130046" in panels:
+                indices = (*range(20, 38), 44)
+                scene_only = True
             else:
                 indices = ()
             self.indexes = {f"Scene {n}": i for n, i in enumerate(indices, 1)}
@@ -60,15 +75,17 @@ class LightProfile:
             self.effects.extend(EFFECT_LIST)
         if self.white:
             self.effects.extend(WHITE)
-        self.speed = bool(self.effects and "8" in ids)
+        self.speed = bool(self.effects and "8" in ids and not hdmi)
         self.music = bool(
             "2" in ids
             and "15" in ids
-            and (panels & MUSIC or self.indexes)
+            and (panels & MUSIC or (self.indexes and not scene_only))
             and not panels & {"2021080516090039", "2023062619040137"}
         )
         self.mic = self.music and "10" in ids
-        self.rgb = bool("11" in ids and (panels & MUSIC or self.indexes))
+        self.rgb = bool(
+            "11" in ids and (panels & MUSIC or (self.indexes and not scene_only))
+        )
         self.modes = {"Static": 0, "Scene": 1} if self.effects else {}
         if self.music:
             self.modes.update({"Static": 0, "Music": 2})
@@ -108,10 +125,24 @@ class LightProfile:
                     and data.get("4") == brightness
                 ):
                     return name
-        return identify_effect(data.get("7")) if self.palette else None
+        value = data.get("7")
+        if self.rhythm_strip and isinstance(value, str):
+            # Undo the first-colour repeat used for two-colour presets.
+            raw = value.strip().upper()
+            if (
+                len(raw) in (38, 86)
+                and raw[:2] in {"02", "06", "0A", "0E"}
+                and raw[2:14] == raw[26:38]
+                and not raw[38:].strip("0")
+            ):
+                value = f"{int(raw[:2], 16) - 1:02X}" + raw[2:26]
+        return identify_effect(value) if self.palette else None
 
     def scene(self, value, data, speed=None):
         """Include the companion fields used by the panel's scene picker."""
+        if self.rhythm_strip and len(value) == 26:
+            # Repeat the first colour to fit the three-colour band.
+            value = f"{int(value[:2], 16) + 1:02X}" + value[2:] + value[2:14]
         payload = {"1": 1, "2": 1, "7": value if self.compact else value.ljust(86, "0")}
         if self.speed:
             current = data.get("8")
