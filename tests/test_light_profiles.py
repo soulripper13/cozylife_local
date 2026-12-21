@@ -122,7 +122,7 @@ def service_handler(c):
     def run(targets, **kwargs):
         hass = SimpleNamespace(data={"cozylife_local": {"entry": c}})
         call = SimpleNamespace(
-            data=dict(entity_id=targets, colors=["ff0000"], rhythm=0, **kwargs)
+            data={"entity_id": targets, "colors": ["ff0000"], "rhythm": 0, **kwargs}
         )
         asyncio.run(ns["_async_set_scene"](hass, call))
 
@@ -305,3 +305,57 @@ def test_tree_priority_and_phone_mic_rhythm_strip():
     assert data["7"] == "0600A803E8FFFF013803E8FFFF00A803E8FFFF".ljust(86, "0")
     assert data["8"] == 500
     assert light.effect == "Jump Neon"
+
+
+@pytest.mark.parametrize("pid", ["p2z7xn", "wdtBp4", "nCTuOD"])
+def test_native_scene_picker_without_static_hue_or_saturation(pid):
+    light = make_light(pid)
+    assert len(light.effect_list) == 12
+    assert not {"5", "6"} & set(light.coordinator.device.dpid)
+    assert "hs" not in light.supported_color_modes
+    asyncio.run(light.async_turn_on(effect="Jump (3 colours)"))
+    light.coordinator.device.async_set_state.assert_awaited_once_with(
+        {
+            "1": 1,
+            "2": 1,
+            "7": "06000003E8FFFF007803E8FFFF00F003E8FFFF".ljust(86, "0"),
+            "8": 500,
+        }
+    )
+    assert light.effect == "Jump (3 colours)"
+    service_handler(light.coordinator)(
+        "light.strip", colors=["ff0000", "00ff00"], rhythm=2, speed=730
+    )
+    data = light.coordinator.data
+    assert data["7"] == "0A000003E8FFFF007803E8FFFF000003E8FFFF".ljust(86, "0")
+    assert light.effect == "Breathing (3 colours)"
+    asyncio.run(light.async_turn_on(effect="Strobe (1 colour)"))
+    assert data["8"] == 730
+    data["7"] = "0C"
+    assert light.effect is None
+    data["7"] = "0c00f003e8ffff"
+    assert light.effect == "Strobe (1 colour)"
+    data["2"] = 0
+    assert light.effect is None
+
+
+def test_no_palette_inference_from_shared_dpids_or_inactive_panel():
+    for pid in (
+        "s69j88",
+        "n8dom3",
+        "YuPVKh",
+        "14h5k5",
+        "kpa8Ya",
+        "bCWPlt",
+        "SbhFMn",
+        "fQmW2M",
+        "HvsMi2",
+        "2wzwCL",
+        "y1vu5q",
+        "g4jw8f",
+    ):
+        assert make_light(pid).effect_list is None, pid
+    m = _light_module()
+    for missing in ("1", "2", "4", "7", "8"):
+        ids = {"1", "2", "4", "7", "8"} - {missing}
+        assert not m.LightProfile(SimpleNamespace(pid="p2z7xn", dpid=ids)).effects

@@ -15,6 +15,7 @@ from homeassistant.core import HomeAssistant
 from .const import (
     BRIGHT,
     HUE,
+    IR_REMOTE_PID,
     KNOWN_SENSOR_PIDS,
     LIGHT_TYPE_CODE,
     PLUG_ADDED_ENERGY,
@@ -319,6 +320,7 @@ def classify_device(
     # that fallback when the device also exposes light capability DPIDs.
     is_light = (
         is_local_transport
+        and pid != IR_REMOTE_PID
         and not is_environment_sensor
         and SWITCH in dpid_set
         and (

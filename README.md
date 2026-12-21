@@ -155,6 +155,7 @@ Compatible smart bulbs and light strips expose local light controls plus:
 *   **Countdown** (`DPID 13`) exposed as the same seconds-based countdown number pattern used by compatible plugs
 *   **Power-off Memory** (`DPID 9`) as a configuration switch where reported
 *   **Light effects** depend on the device panel. Compatible RGB lights offer Gradient, Jump, Breathing and Strobe with seven palettes. Some bulbs also offer Good night, Reading, Work and Relax. DreamColor strips and matrix lights use numbered device presets.
+*   **Scene colours** on p2z7xn, wdtBp4 and nCTuOD are independent of static colour controls. Choose Gradient, Jump, Breathing or Strobe with one, three or seven colours. For custom two-colour scenes, the first colour repeats in the third slot.
 *   **Strip presets** include 15 HDMI scenes (p5kz3r, d95f60, MIjZn9), 18 RGBW scenes (ldk0Pt, ZsoddG, 5D9fVj) and 19 scenes on x7pywp. HDMI movie speed is separate from scene speed. The Oohd8O rhythm strip repeats the first colour of two-colour palettes to fit its three-colour setting.
 *   **Symphony strip** (SMyw4R) offers 138 named scenes and 13 DIY effects. DIY effects reuse colours from the last reported scene when available, otherwise they use the app’s default Aurora palette. Phone-saved edits are local to the app.
 *   **Effect speed** is shown as a percentage (1–100%). Changing brightness alone keeps the active effect on supported lights.

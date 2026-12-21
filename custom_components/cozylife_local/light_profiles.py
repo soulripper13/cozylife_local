@@ -2,7 +2,33 @@
 
 from . import symphony
 from .discovery import get_model_info
-from .effects import CUSTOM_EFFECT, EFFECT_LIST, effect_payload, identify_effect
+from .effects import (
+    CUSTOM_EFFECT,
+    EFFECT_LIST,
+    RHYTHMS,
+    effect_payload,
+    identify_effect,
+    parse_scene,
+)
+
+# These panels encode colour inside the scene, independently of static HS.
+_SCENE_PANELS = {
+    "p2z7xn": "2021121015310059",
+    "wdtBp4": "2020101401110009",
+    "nCTuOD": "2020101401110009",
+}
+# Default hue lists in picker order. Each colour is fully saturated.
+_PICKER = {
+    f"{rhythm} ({len(hues)} colour{'s' if len(hues) != 1 else ''})": f"{4 * index + band:02X}"
+    + "".join(f"{hue:04X}03E8FFFF" for hue in hues)
+    for index, rhythm in enumerate(RHYTHMS)
+    for band, hues in (
+        (0, (240,)),
+        (2, (0, 120, 240)),
+        (3, (0, 120, 228, 286, 63, 183, 254)),
+    )
+}
+_PICKER_NAMES = {value[:2]: name for name, value in _PICKER.items()}
 
 # CozyLife 1.21.19, scene picker and edit handlers, not shared DPID tables.
 PALETTE = {
@@ -65,7 +91,12 @@ class LightProfile:
                 indices = ()
             self.indexes = {f"Scene {n}": i for n, i in enumerate(indices, 1)}
         conventional = bool(panels & PALETTE and {"2", "7"} <= ids and not self.indexes)
-        self.palette = conventional and {"5", "6"} <= ids
+        self.native_picker = (
+            conventional
+            and _SCENE_PANELS.get(device.pid) in panels
+            and {"1", "4", "8"} <= ids
+        )
+        self.palette = self.native_picker or (conventional and {"5", "6"} <= ids)
         self.white = conventional and "2021030515410003" in panels and {"3", "4"} <= ids
         self.brightness = bool(
             panels & {"2020101401112009", "2021010514220001", "2021030515410003"}
@@ -77,7 +108,9 @@ class LightProfile:
             and {"1", "2", "4", "7", "8"} <= ids
         )
         self.effects = list(symphony.PRESETS if self.symphony else self.indexes)
-        if self.palette:
+        if self.native_picker:
+            self.effects.extend(_PICKER)
+        elif self.palette:
             self.effects.extend(EFFECT_LIST)
         if self.white:
             self.effects.extend(WHITE)
@@ -138,6 +171,11 @@ class LightProfile:
                 ):
                     return name
         value = data.get("7")
+        if self.native_picker:
+            # The app highlights the same slot after editing its colours.
+            if parse_scene(value) is None:
+                return None
+            return _PICKER_NAMES.get(value.strip().upper()[:2])
         if self.rhythm_strip and isinstance(value, str):
             # Undo the first-colour repeat used for two-colour presets.
             raw = value.strip().upper()
@@ -152,7 +190,7 @@ class LightProfile:
 
     def scene(self, value, data, speed=None):
         """Include the companion fields used by the panel's scene picker."""
-        if self.rhythm_strip and len(value) == 26:
+        if (self.rhythm_strip or self.native_picker) and len(value) == 26:
             # Repeat the first colour to fit the three-colour band.
             value = f"{int(value[:2], 16) + 1:02X}" + value[2:] + value[2:14]
         payload = {"1": 1, "2": 1, "7": value if self.compact else value.ljust(86, "0")}
@@ -174,6 +212,8 @@ class LightProfile:
             raise ValueError("Unsupported light effect")
         if self.symphony:
             return symphony.scene_state(name, data, brightness)
+        if self.native_picker:
+            return self.scene(_PICKER[name], data)
         if name in self.indexes:
             return {"1": 1, "2": 1, "19": self.indexes[name]}
         if name in WHITE:
