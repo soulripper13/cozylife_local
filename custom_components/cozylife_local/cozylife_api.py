@@ -50,6 +50,8 @@ class CozyLifeDevice:
         self._probing_address = False
         self._next_probe_at = 0.0
         self._connection_lock: Optional[asyncio.Lock] = None
+        self._scene_lock = asyncio.Lock()
+        self._scene_request: tuple[str, str] | None = None
         self._status_lock: Optional[asyncio.Lock] = None
         self._last_transport_error: Optional[str] = None
         self.last_properties_request_failure: str | None = None
@@ -332,6 +334,22 @@ class CozyLifeDevice:
                 sent_sn = frame.get("sn")
                 if not isinstance(sent_sn, (str, int)) or isinstance(sent_sn, bool):
                     sent_sn = None
+                # Some panel replies identify the written DPID instead of echoing
+                # the request serial. Never accept an unrelated poll or event.
+                if self._scene_request:
+                    serial, key = self._scene_request
+                    if str(sent_sn) == serial:
+                        sent_sn = serial if frame.get("cmd") == CMD_SET else None
+                    elif (
+                        frame.get("sn") is None
+                        and frame.get("cmd") == CMD_SET
+                        and isinstance(message, dict)
+                    ):
+                        data = message.get("data")
+                        if message.get("attr") in ([key], [int(key)]) or (
+                            isinstance(data, dict) and set(data) == {key}
+                        ):
+                            sent_sn = serial
                 future = self._pending_responses.pop(sent_sn, None)
                 if future and not future.done():
                     future.set_result(
@@ -379,12 +397,15 @@ class CozyLifeDevice:
                 return None
             response = asyncio.get_running_loop().create_future()
             self._pending_responses[sent_sn] = response
+            if cmd == CMD_SET and self._pid == "SMyw4R":
+                self._scene_request = (sent_sn, next(iter(payload)))
             encoded_message = self._encode_message(message)
             _RAW_LOGGER.debug("Sending CozyLife frame: %s", summarize_frame(encoded_message))
             writer.write(encoded_message)
             await asyncio.wait_for(writer.drain(), timeout=self._timeout)
             try:
-                return await asyncio.wait_for(asyncio.shield(response), timeout=self._timeout)
+                timeout = 6.0 if cmd == CMD_SET and self._scene_request else self._timeout
+                return await asyncio.wait_for(asyncio.shield(response), timeout=timeout)
             except asyncio.TimeoutError:
                 _LOGGER.warning("Timeout waiting for a CozyLife response")
                 # A persistent socket whose peer stopped answering is not a
@@ -400,6 +421,8 @@ class CozyLifeDevice:
             return None
         finally:
             if sent_sn is not None:
+                if self._scene_request and self._scene_request[0] == sent_sn:
+                    self._scene_request = None
                 pending = self._pending_responses.pop(sent_sn, None)
                 if pending is not None and not pending.done():
                     pending.cancel()
@@ -656,4 +679,20 @@ class CozyLifeDevice:
         availability connection otherwise delays an interactive ON/OFF action
         for the complete local TCP timeout.
         """
+        if self._pid == "SMyw4R":
+            async with self._scene_lock:
+                return await self._async_send(CMD_SET, attributes)
         return await self._async_send(CMD_SET, attributes)
+
+    async def async_set_symphony_scene(self, state: Dict[str, Any]) -> bool:
+        """Serialise the panel's acknowledged writes without replaying a partial scene."""
+        if self._pid != "SMyw4R":
+            return False
+        async with self._scene_lock:
+            generation = self._connection_generation
+            for key in ("7", "8", "4" if state["4"] else "1"):
+                if generation != self._connection_generation:
+                    return False
+                if await self._send_receive(CMD_SET, {key: state[key]}) is None:
+                    return False
+            return True

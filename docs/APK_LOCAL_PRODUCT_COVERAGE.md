@@ -126,6 +126,10 @@ and the device inventory together. DPID 7 alone cannot select a protocol.
 | Conventional RGB panels | Read compact and zero-padded scenes. Send power, scene mode, DPID 7 and speed where supported. Older brightness-aware panels include the current brightness when known. |
 | 2021030515410003 | White scenes pair two temperature slots with brightness. Reading and Relax use the same temperature and different brightness. |
 | DreamColor, tree and floor panels | Use the panel's DPID 19 preset indices. Selecting a preset does not overwrite DPID 18 custom scene data. |
+| HDMI (2022010814440069) | DPID 19 indices 40–54. DPID 8 controls movies, so there is no scene-speed slider. |
+| RGBW (2023050816540130) and ceiling (2021101811130046) | DPID 19 indices 20–37, plus 44 on the ceiling panel. Existing tree mappings take priority. |
+| Rhythm (2024071616460191) | Padded DPID 7 with one, three or seven colours and DPID 8 speed. Two colours expand to three by repeating the first. |
+| Symphony (2026092310000000, downloaded panel) | Read DPID 7 as a numeric ID or a hex prefix in scene mode. Send scene, speed and brightness as separate acknowledged writes in that order. The first 138 presets use panel defaults. IDs 139–151 use up to seven colours. |
 | Matrix `kHap0G` (2022011014060070) | The ten panel buttons use indices 60–69 on DPID 19, even though the catalogue omits 19. |
 | Music and calibration | Conventional music panels pair 15 or 10 with mode 2 and RGB order with mode 0. Indexed panels use a separate sensitivity control. Floor panels remap music values 1 and 2 to 4 and 5. |
 

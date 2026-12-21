@@ -1,5 +1,6 @@
 """Select local light commands by APK panel and device inventory."""
 
+from . import symphony
 from .discovery import get_model_info
 from .effects import CUSTOM_EFFECT, EFFECT_LIST, effect_payload, identify_effect
 
@@ -70,7 +71,12 @@ class LightProfile:
             panels & {"2020101401112009", "2021010514220001", "2021030515410003"}
             and "4" in ids
         )
-        self.effects = list(self.indexes)
+        self.symphony = (
+            device.pid == "SMyw4R"
+            and "2026092310000000" in panels
+            and {"1", "2", "4", "7", "8"} <= ids
+        )
+        self.effects = list(symphony.PRESETS if self.symphony else self.indexes)
         if self.palette:
             self.effects.extend(EFFECT_LIST)
         if self.white:
@@ -86,12 +92,16 @@ class LightProfile:
         self.rgb = bool(
             "11" in ids and (panels & MUSIC or (self.indexes and not scene_only))
         )
-        self.modes = {"Static": 0, "Scene": 1} if self.effects else {}
+        self.modes = (
+            {"Static": 0, "Scene": 1} if self.effects and not self.symphony else {}
+        )
         if self.music:
             self.modes.update({"Static": 0, "Music": 2})
         if self.compact and "2" in ids:
             self.modes["DIY"] = 3
         self.fields = set()
+        if self.symphony:
+            self.fields.update({"2", "4"})
         if self.modes:
             self.fields.add("2")
         if self.effects:
@@ -109,6 +119,8 @@ class LightProfile:
     def current(self, data):
         if data.get("2") not in (1, "1") or not self.effects:
             return None
+        if self.symphony:
+            return symphony.current_scene(data.get("7"))
         if self.indexes:
             return next(
                 (
@@ -157,9 +169,11 @@ class LightProfile:
             payload["4"] = data["4"]
         return payload
 
-    def command(self, name, data):
+    def command(self, name, data, brightness=None):
         if name not in self.effects:
             raise ValueError("Unsupported light effect")
+        if self.symphony:
+            return symphony.scene_state(name, data, brightness)
         if name in self.indexes:
             return {"1": 1, "2": 1, "19": self.indexes[name]}
         if name in WHITE:
