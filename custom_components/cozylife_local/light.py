@@ -193,7 +193,7 @@ class CozyLifeLight(CoordinatorEntity[CozyLifeCoordinator], LightEntity):
 
     @property
     def supported_features(self) -> LightEntityFeature:
-        """Native DPID 7 scenes are exposed as light effects."""
+        """Native panel scenes are exposed as light effects."""
         if self._profile.effects:
             return LightEntityFeature.EFFECT
         return LightEntityFeature(0)
@@ -274,6 +274,17 @@ class CozyLifeLight(CoordinatorEntity[CozyLifeCoordinator], LightEntity):
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the light on."""
+        if self._profile.symphony and ATTR_EFFECT in kwargs:
+            state = self._profile.command(
+                kwargs[ATTR_EFFECT], self.coordinator.data or {}, kwargs.get(ATTR_BRIGHTNESS)
+            )
+            if await self.coordinator.device.async_set_symphony_scene(state):
+                self.coordinator.data.update(state)
+                self.coordinator.async_update_listeners()
+            else:
+                _LOGGER.warning("Symphony scene sequence did not complete")
+            return
+
         # A power-only command must preserve the selected scene.
         payload: Dict[str, Any] = {SWITCH: 1}
 

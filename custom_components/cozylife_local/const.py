@@ -1,6 +1,8 @@
 """Constants for the CozyLife (New) integration."""
 
 DOMAIN = "cozylife_local"
+# Vendor category 01 includes a universal IR remote without a local light panel.
+IR_REMOTE_PID = "BGEMRC"
 DISCOVERY_CONTROLLER_ENTRY_TYPE = "discovery_controller"
 # Device ID prefix of a manually added sleeping sensor that has not yet
 # reported its real device ID.

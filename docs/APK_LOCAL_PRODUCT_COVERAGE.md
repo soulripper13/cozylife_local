@@ -126,6 +126,11 @@ and the device inventory together. DPID 7 alone cannot select a protocol.
 | Conventional RGB panels | Read compact and zero-padded scenes. Send power, scene mode, DPID 7 and speed where supported. Older brightness-aware panels include the current brightness when known. |
 | 2021030515410003 | White scenes pair two temperature slots with brightness. Reading and Relax use the same temperature and different brightness. |
 | DreamColor, tree and floor panels | Use the panel's DPID 19 preset indices. Selecting a preset does not overwrite DPID 18 custom scene data. |
+| Rhythm strip `p2z7xn` (2021121015310059) and lights `wdtBp4`, `nCTuOD` (2020101401110009) | The 12 picker slots use power, mode 1, an 86-character DPID 7 palette and DPID 8 speed. The first byte identifies the slot even after colour edits. Static hue and saturation are independent. |
+| HDMI (2022010814440069) | DPID 19 indices 40–54. DPID 8 controls movies, so there is no scene-speed slider. |
+| RGBW (2023050816540130) and ceiling (2021101811130046) | DPID 19 indices 20–37, plus 44 on the ceiling panel. Existing tree mappings take priority. |
+| Rhythm (2024071616460191) | Padded DPID 7 with one, three or seven colours and DPID 8 speed. Two colours expand to three by repeating the first. |
+| Symphony (2026092310000000, downloaded panel) | Read DPID 7 as a numeric ID or a hex prefix in scene mode. Send scene, speed and brightness as separate acknowledged writes in that order. The first 138 presets use panel defaults. IDs 139–151 use up to seven colours. |
 | Matrix `kHap0G` (2022011014060070) | The ten panel buttons use indices 60–69 on DPID 19, even though the catalogue omits 19. |
 | Music and calibration | Conventional music panels pair 15 or 10 with mode 2 and RGB order with mode 0. Indexed panels use a separate sensitivity control. Floor panels remap music values 1 and 2 to 4 and 5. |
 
@@ -134,3 +139,19 @@ The custom scene action keeps its raw speed field. Countdown reads run separatel
 from optional lighting queries. If a grouped query fails on an open connection,
 later reads rotate through individual fields. Unverified panels need a matching
 app handler or local command and readback evidence before enabling effects.
+
+
+### Lighting panels that still need evidence
+
+The following products have no verified local scene command in the retained
+CozyLife 1.21.19 panels or the available downloaded panels.
+
+| Models | Evidence needed |
+| --- | --- |
+| `14h5k5`, `kpa8Ya` | Panel 2023031413530120 uses the white-light branch of 2021030914310005. It queries scene fields but the scene selection and readback route is inactive. Verify that the device offers a scene picker and capture a selection and its report. |
+| `y1vu5q`, `g4jw8f` | The catalogue has no control panel link. Identify the active panel or capture the local command and report. |
+| `s69j88`, `n8dom3`, `YuPVKh`, `bCWPlt`, `SbhFMn`, `fQmW2M`, `HvsMi2`, `2wzwCL` | The listed control panels are missing. Verify the effect field, encoding, mode and companion writes from the panel or a device capture. |
+
+The vendor lists `BGEMRC` under lighting but identifies it as a universal IR
+remote. Its panel (2023063011130139) is missing. Discovery skips this model
+until its local controls can be verified.

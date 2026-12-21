@@ -3535,3 +3535,24 @@ def test_fan_speed_never_writes_an_unscaled_gear():
     exec(compile(ast.Module(body=[method], type_ignores=[]), "speed", "exec"), scope)
     for ids, expected in [({"16"}, None), ({"16", "4"}, "4"), ({"16", "9"}, "9")]:
         assert scope["_speed_dpid"](types.SimpleNamespace(_dpids=ids)) == expected
+
+
+def test_universal_ir_remote_does_not_offer_light_or_discovery_card():
+    background = _load_background_discovery()
+    from cozylife_local.discovery import classify_device, get_model_info, supports_local_entities
+
+    model = get_model_info("BGEMRC")
+    assert model is not None
+    profile = classify_device("BGEMRC", model.type_code, model.dpids)
+    assert not profile.is_light
+    assert not supports_local_entities("BGEMRC", profile)
+    service = object.__new__(background.CozyLifeBackgroundDiscovery)
+    service._devices = {}
+    service._entry_callbacks = {}
+    service._address_callbacks = {}
+    service._pending_discovery_ids = set()
+    device = background.UdpDiscoveredDevice("remote", "192.0.2.44", "BGEMRC", "01")
+    with patch.object(service, "_async_start_discovery_flow") as start:
+        service._handle_device(device)
+        start.assert_not_called()
+    assert not service._pending_discovery_ids

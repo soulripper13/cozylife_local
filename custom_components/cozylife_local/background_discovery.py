@@ -15,7 +15,7 @@ from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import discovery_flow
 
-from .const import DOMAIN, SLEEPING_SENSOR_ID_PREFIX
+from .const import DOMAIN, IR_REMOTE_PID, SLEEPING_SENSOR_ID_PREFIX
 from .cozylife_api import COZYLIFE_UDP_DISCOVERY_PORT, _get_sn
 
 _LOGGER = logging.getLogger(__name__)
@@ -247,6 +247,9 @@ class CozyLifeBackgroundDiscovery:
             self.hass.async_create_task(callback(device.ip_address))
             return
 
+        if device.pid == IR_REMOTE_PID:
+            # Keep existing entry routing, but do not offer an unusable card.
+            return
         if self._is_configured(device.device_id, device.ip_address):
             self._pending_discovery_ids.discard(device.device_id)
             _LOGGER.debug(
