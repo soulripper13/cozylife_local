@@ -160,10 +160,25 @@ If a compatible plug reports both DPID 26 (**Energy**) and DPID 42 (**Total ener
 CozyLife smart lights can range from basic dimmable warm white to fully addressable RGB strip lights.
 
 *   **Color Temp Settings**: For lights with color-temperature control, open the device entry's **Configure** dialog to adjust its Kelvin range. Saved limits take priority over model defaults, including an explicit 2000–6500 K range.
-*   **Work Mode Management**: 
-    *   Some lights require toggling the work mode (DPID 2) when moving between white light and RGB color.
-    *   The integration features automatic state corrections. When you set an RGB color, it correctly preserves work mode states to prevent standard bulb firmware from glitching or flashing dark blue.
-*   **State Transitions**: Color changes and brightness steps are computed with high fidelity to provide smooth local dimming.
+*   **Effects**: Open the light entity and choose an effect. Available presets depend on the model. Selecting a fixed colour or colour temperature switches compatible lights to static mode. Changing brightness alone preserves the running effect on scene-capable lights.
+*   **Effect speed**: Use the 1–100% slider when available. HDMI strips use their speed setting for movies, so they have no scene-speed slider.
+*   **Music**: On compatible lights, choose a music effect and adjust microphone sensitivity from 1 to 10. Music controls use the light's built-in microphone.
+*   **Device settings**: Use **RGB order** if colours are swapped. **Power-on state** sets what happens when mains power returns. These settings appear only on supported models.
+
+#### Custom colour palettes
+
+Use **Developer Tools → Actions** to try `cozylife_local.set_scene` on a palette-capable light. Replace `light.living_room_strip` with your entity ID.
+
+```yaml
+action: cozylife_local.set_scene
+data:
+  entity_id: light.living_room_strip
+  rhythm: gradient
+  colors: ["#ff4400", "#ff8800", "#ffcc33"]
+  speed: 500
+```
+
+Choose `gradient`, `jump`, `breathing` or `strobe` and supply one to seven hex colours. The optional speed uses device units from 10 to 1000, so 500 corresponds to 50%. Omit it on models without speed control. For numbered presets and Symphony scenes, use the light's effect selector instead.
 
 ---
 
