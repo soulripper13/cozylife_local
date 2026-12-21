@@ -18,6 +18,7 @@ from .const import (
     WORK_MODE,
 )
 from .coordinator import CozyLifeCoordinator
+from .light_profiles import LightProfile
 from .switch_options import supported_dpids
 
 _LOGGER = logging.getLogger(__name__)
@@ -48,24 +49,9 @@ AI_EXPRESSION_OPTIONS = {
 AI_EXPRESSION_VALUES = {
     value: option for option, value in AI_EXPRESSION_OPTIONS.items()
 }
-# Light DPID 2 work modes (verified on pid d50v0i).
-WORK_MODE_OPTIONS = {
-    "Static": 0,
-    "Scene": 1,
-    "Music (out)": 2,
-    "DIY": 3,
-    "Music (inc)": 4,
-}
-WORK_MODE_VALUES = {value: option for option, value in WORK_MODE_OPTIONS.items()}
-MUSIC_EFFECT_OPTIONS = {
-    "Music effect 1": 0,
-    "Music effect 2": 1,
-    "Music effect 3": 2,
-    "Music effect 4": 3,
-}
-MUSIC_EFFECT_VALUES = {
-    value: option for option, value in MUSIC_EFFECT_OPTIONS.items()
-}
+# Floor panels remap the middle two music indices.
+MUSIC_EFFECT_OPTIONS = {"Classic": 0, "Soft": 1, "Dynamic": 2, "Disco": 3}
+FLOOR_MUSIC_OPTIONS = {"Classic": 0, "Soft": 4, "Dynamic": 5, "Disco": 3}
 # Light DPID 44 semantics differ from the plug DPID 18 mapping above:
 # 0 = always on, 1 = keep last state, 2 = always off.
 LIGHT_POWER_ON_OPTIONS = {
@@ -127,13 +113,14 @@ async def async_setup_entry(
         entities.append(CozyLifeAiExpressionSelect(coordinator))
     if coordinator.classification.is_light:
         dpids = set(coordinator.device.dpid or [])
-        if WORK_MODE in dpids:
+        profile = LightProfile(coordinator.device)
+        if profile.modes:
             entities.append(CozyLifeWorkModeSelect(coordinator))
-        if MUSIC_EFFECT in dpids:
+        if profile.music:
             entities.append(CozyLifeMusicEffectSelect(coordinator))
         if LIGHT_POWER_ON_STATE in dpids:
             entities.append(CozyLifeLightPowerOnStateSelect(coordinator))
-        if RGB_ORDER in dpids:
+        if profile.rgb:
             entities.append(CozyLifeRgbOrderSelect(coordinator))
     if entities:
         async_add_entities(entities)
@@ -337,11 +324,17 @@ class CozyLifeLightSelectBase(
     async def async_select_option(self, option: str) -> None:
         value = self._options_map[option]
         payload = {self._dpid: value}
+        if self._dpid == MUSIC_EFFECT:
+            payload[WORK_MODE] = 2
+            if LightProfile(self.coordinator.device).indexes:
+                payload[SWITCH] = 1
+        elif self._dpid == RGB_ORDER and not LightProfile(self.coordinator.device).indexes:
+            payload.update({WORK_MODE: 0, SWITCH: 1})
         if self._also_turn_on:
             payload[SWITCH] = 1
         if await self.coordinator.device.async_set_state(payload):
             self.coordinator.data.update(payload)
-            self.async_write_ha_state()
+            self.coordinator.async_update_listeners()
         else:
             _LOGGER.warning("Failed to set CozyLife DPID %s", self._dpid)
 
@@ -361,7 +354,7 @@ class CozyLifeWorkModeSelect(CozyLifeLightSelectBase):
             dpid=WORK_MODE,
             name="Work mode",
             unique_suffix="work_mode",
-            options=WORK_MODE_OPTIONS,
+            options=LightProfile(coordinator.device).modes,
             icon="mdi:palette",
         )
 
@@ -375,7 +368,7 @@ class CozyLifeMusicEffectSelect(CozyLifeLightSelectBase):
             dpid=MUSIC_EFFECT,
             name="Music effect",
             unique_suffix="music_effect",
-            options=MUSIC_EFFECT_OPTIONS,
+            options=FLOOR_MUSIC_OPTIONS if LightProfile(coordinator.device).floor else MUSIC_EFFECT_OPTIONS,
             icon="mdi:music",
         )
 

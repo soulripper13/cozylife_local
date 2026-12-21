@@ -20,20 +20,18 @@ from homeassistant.util.color import (
     color_RGB_to_hs,
 )
 
-
 from .const import (
-    DOMAIN,
     BRIGHT,
-    SCENE,
-    TEMP,
+    DOMAIN,
     HUE,
     SAT,
     SWITCH,
+    TEMP,
     WORK_MODE,
 )
-from .effects import EFFECT_LIST, effect_payload, identify_effect
 from .coordinator import CozyLifeCoordinator
 from .entry_config import entry_kelvin_range
+from .light_profiles import LightProfile
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -96,6 +94,7 @@ class CozyLifeLight(CoordinatorEntity[CozyLifeCoordinator], LightEntity):
     def __init__(self, coordinator: CozyLifeCoordinator, entry: ConfigEntry):
         """Initialize the CozyLife Light."""
         super().__init__(coordinator)
+        self._profile = LightProfile(coordinator.device)
         self._attr_name = None
         self._attr_unique_id = f"{coordinator.device.device_id}_light"
         self._min_kelvin, self._max_kelvin = entry_kelvin_range(
@@ -195,22 +194,20 @@ class CozyLifeLight(CoordinatorEntity[CozyLifeCoordinator], LightEntity):
     @property
     def supported_features(self) -> LightEntityFeature:
         """Native DPID 7 scenes are exposed as light effects."""
-        if SCENE in (self.coordinator.device.dpid or []):
+        if self._profile.effects:
             return LightEntityFeature.EFFECT
         return LightEntityFeature(0)
 
     @property
     def effect_list(self) -> Optional[list[str]]:
-        if SCENE in (self.coordinator.device.dpid or []):
-            return list(EFFECT_LIST)
+        if self._profile.effects:
+            return list(self._profile.effects)
         return None
 
     @property
     def effect(self) -> Optional[str]:
         """Current scene effect, only while the device is in scene mode."""
-        if self.coordinator.data.get(WORK_MODE) != 1:
-            return None
-        return identify_effect(self.coordinator.data.get(SCENE))
+        return self._profile.current(self.coordinator.data or {})
 
     @property
     def hs_color(self) -> Optional[tuple[float, float]]:
@@ -323,10 +320,11 @@ class CozyLifeLight(CoordinatorEntity[CozyLifeCoordinator], LightEntity):
             normalized_val = (ha_kelvin - self._min_kelvin) / (self._max_kelvin - self._min_kelvin)
             payload[TEMP] = round(max(0, min(1000, normalized_val * 1000)))
 
-        if ATTR_EFFECT in kwargs and SCENE in self.coordinator.device.dpid:
-            scene_payload = effect_payload(kwargs[ATTR_EFFECT])
-            if scene_payload is not None:
-                payload.update(scene_payload)
+        if ATTR_EFFECT in kwargs:
+            scene = self._profile.command(kwargs[ATTR_EFFECT], self.coordinator.data or {})
+            if ATTR_BRIGHTNESS in kwargs and BRIGHT in payload:
+                scene[BRIGHT] = payload[BRIGHT]
+            payload.update(scene)
 
         # Colour/temperature commands mean static mode. On scene-capable
         # lights, brightness-only commands must preserve the running
@@ -337,7 +335,7 @@ class CozyLifeLight(CoordinatorEntity[CozyLifeCoordinator], LightEntity):
             and (
                 ATTR_HS_COLOR in kwargs
                 or ATTR_COLOR_TEMP_KELVIN in kwargs
-                or (len(payload) > 1 and SCENE not in self.coordinator.device.dpid)
+                or (len(payload) > 1 and not self._profile.effects)
             )
         ):
             payload.setdefault(WORK_MODE, 0)
@@ -353,14 +351,14 @@ class CozyLifeLight(CoordinatorEntity[CozyLifeCoordinator], LightEntity):
             ):
                 self.coordinator.data.pop(COLOR_HEX, None)
             self.coordinator.data.update(payload)
-            self.async_write_ha_state()
+            self.coordinator.async_update_listeners()
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the light off."""
         payload = {SWITCH: 0}
         if await self.coordinator.device.async_set_state(payload):
             self.coordinator.data.update(payload)
-            self.async_write_ha_state()
+            self.coordinator.async_update_listeners()
 
     @callback
     def _handle_coordinator_update(self) -> None:
