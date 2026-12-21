@@ -119,6 +119,10 @@ async def async_setup(hass: HomeAssistant, _config: dict) -> bool:
     """Set up the integration-wide UDP listener lifecycle."""
 
     hass.data.setdefault(DOMAIN, {})
+    # Local import keeps lightweight setup tests from loading service deps.
+    from .services import async_register_services
+
+    async_register_services(hass)
     _async_schedule_discovery_controller(hass)
     return True
 

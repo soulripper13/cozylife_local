@@ -18,6 +18,12 @@ from .const import (
     PLUG_TIMER_STATUS,
     PLUG_VOLTAGE,
     LIGHT_COUNTDOWN,
+    LIGHT_POWER_ON_STATE,
+    MIC_SENSITIVITY,
+    MUSIC_EFFECT,
+    RGB_ORDER,
+    SCENE,
+    SCENE_SPEED,
     SENSOR_HUMIDITY,
     SENSOR_TEMPERATURE,
     SLEEPING_SENSOR_ID_PREFIX,
@@ -506,7 +512,22 @@ class CozyLifeCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if classification.supports_plug_metering:
             candidate_dpids.update(PLUG_METERING_FOLLOWUP_DPIDS)
         if classification.is_light:
-            candidate_dpids.add(LIGHT_COUNTDOWN)
+            # attr:[0] inventories omit these on scene-capable strips
+            # (verified on pid d50v0i), so read them explicitly. The
+            # advertised-DPID filter below keeps the query scoped to
+            # capabilities the catalogue claims; a mixed query containing
+            # an unsupported DPID is rejected wholesale by the device.
+            candidate_dpids.update(
+                (
+                    LIGHT_COUNTDOWN,
+                    SCENE,
+                    SCENE_SPEED,
+                    MIC_SENSITIVITY,
+                    RGB_ORDER,
+                    MUSIC_EFFECT,
+                    LIGHT_POWER_ON_STATE,
+                )
+            )
 
         missing_dpids = [
             dpid

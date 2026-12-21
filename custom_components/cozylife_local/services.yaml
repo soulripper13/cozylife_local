@@ -1,0 +1,41 @@
+set_scene:
+  name: Set scene
+  description: >-
+    Play a free-form native scene on a CozyLife light: a rhythm plus
+    1-7 hex colours. Palettes of 4-6 colours are padded to 7, the only
+    colour counts the device accepts besides 1, 2 and 3.
+  fields:
+    entity_id:
+      name: Entity
+      description: The CozyLife light entity.
+      required: true
+      selector:
+        entity:
+          integration: cozylife_local
+          domain: light
+    rhythm:
+      name: Rhythm
+      description: How the colours move.
+      required: true
+      selector:
+        select:
+          options:
+            - gradient
+            - jump
+            - breathing
+            - strobe
+    colors:
+      name: Colours
+      description: 'List of 1-7 hex colours, for example ["#ff0000", "#00dd44", "#0044ff"].'
+      required: true
+      selector:
+        object:
+    speed:
+      name: Speed
+      description: Scene speed, 10-1000.
+      required: false
+      selector:
+        number:
+          min: 10
+          max: 1000
+          step: 10

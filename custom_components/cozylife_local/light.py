@@ -5,9 +5,11 @@ from typing import Any, Dict, Optional
 from homeassistant.components.light import (
     ATTR_BRIGHTNESS,
     ATTR_COLOR_TEMP_KELVIN,
+    ATTR_EFFECT,
     ATTR_HS_COLOR,
     ColorMode,
     LightEntity,
+    LightEntityFeature,
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
@@ -22,12 +24,14 @@ from homeassistant.util.color import (
 from .const import (
     DOMAIN,
     BRIGHT,
+    SCENE,
     TEMP,
     HUE,
     SAT,
     SWITCH,
     WORK_MODE,
 )
+from .effects import EFFECT_LIST, effect_payload, identify_effect
 from .coordinator import CozyLifeCoordinator
 from .entry_config import entry_kelvin_range
 
@@ -189,6 +193,26 @@ class CozyLifeLight(CoordinatorEntity[CozyLifeCoordinator], LightEntity):
         return self._supported_color_modes
 
     @property
+    def supported_features(self) -> LightEntityFeature:
+        """Native DPID 7 scenes are exposed as light effects."""
+        if SCENE in (self.coordinator.device.dpid or []):
+            return LightEntityFeature.EFFECT
+        return LightEntityFeature(0)
+
+    @property
+    def effect_list(self) -> Optional[list[str]]:
+        if SCENE in (self.coordinator.device.dpid or []):
+            return list(EFFECT_LIST)
+        return None
+
+    @property
+    def effect(self) -> Optional[str]:
+        """Current scene effect, only while the device is in scene mode."""
+        if self.coordinator.data.get(WORK_MODE) != 1:
+            return None
+        return identify_effect(self.coordinator.data.get(SCENE))
+
+    @property
     def hs_color(self) -> Optional[tuple[float, float]]:
         """Return the hs color value."""
         if self._dreamcolor_white_value() is not None:
@@ -299,7 +323,23 @@ class CozyLifeLight(CoordinatorEntity[CozyLifeCoordinator], LightEntity):
             normalized_val = (ha_kelvin - self._min_kelvin) / (self._max_kelvin - self._min_kelvin)
             payload[TEMP] = round(max(0, min(1000, normalized_val * 1000)))
 
-        if len(payload) > 1 and WORK_MODE in self.coordinator.device.dpid:
+        if ATTR_EFFECT in kwargs and SCENE in self.coordinator.device.dpid:
+            scene_payload = effect_payload(kwargs[ATTR_EFFECT])
+            if scene_payload is not None:
+                payload.update(scene_payload)
+
+        # Colour/temperature commands mean static mode. On scene-capable
+        # lights, brightness-only commands must preserve the running
+        # scene/music mode; other lights keep the historical behaviour.
+        if (
+            WORK_MODE in self.coordinator.device.dpid
+            and ATTR_EFFECT not in kwargs
+            and (
+                ATTR_HS_COLOR in kwargs
+                or ATTR_COLOR_TEMP_KELVIN in kwargs
+                or (len(payload) > 1 and SCENE not in self.coordinator.device.dpid)
+            )
+        ):
             payload.setdefault(WORK_MODE, 0)
 
         if await self.coordinator.device.async_set_state(payload):
