@@ -8,17 +8,14 @@ padded to 7, the only counts the device accepts besides 1, 2 and 3
 
 from __future__ import annotations
 
-import logging
-
 import voluptuous as vol
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 
-from .const import DOMAIN, SCENE, SCENE_SPEED, SWITCH, WORK_MODE
+from .const import DOMAIN
 from .effects import RHYTHMS, build_scene
-
-_LOGGER = logging.getLogger(__name__)
+from .light_profiles import LightProfile
 
 SERVICE_SET_SCENE = "set_scene"
 
@@ -38,19 +35,32 @@ SET_SCENE_SCHEMA = vol.Schema(
 )
 
 
-def _coordinators_for_entities(hass: HomeAssistant, entity_ids: list[str]):
+def _coordinators_for_entities(hass: HomeAssistant, entity_ids: list[str], speed):
     registry = er.async_get(hass)
     coordinators = []
-    for entity_id in entity_ids:
+    if not entity_ids:
+        raise HomeAssistantError("Select at least one light")
+    for entity_id in dict.fromkeys(entity_ids):
         entry = registry.async_get(entity_id)
-        if entry is None or entry.platform != DOMAIN:
+        if (
+            not entity_id.startswith("light.")
+            or entry is None
+            or entry.platform != DOMAIN
+        ):
             raise HomeAssistantError(f"{entity_id} is not a CozyLife Local entity")
         coordinator = hass.data.get(DOMAIN, {}).get(entry.config_entry_id)
         if coordinator is None or not hasattr(coordinator, "device"):
             raise HomeAssistantError(f"{entity_id} is not loaded")
-        if SCENE not in (coordinator.device.dpid or []):
-            raise HomeAssistantError(f"{entity_id} does not support scenes (DPID 7)")
-        coordinators.append(coordinator)
+        if (
+            not coordinator.classification.is_light
+            or entry.disabled_by is not None
+            or coordinator.data is None
+        ):
+            raise HomeAssistantError(f"{entity_id} is not an enabled light")
+        profile = LightProfile(coordinator.device)
+        if not profile.palette or (speed is not None and not profile.speed):
+            raise HomeAssistantError(f"{entity_id} does not support this scene request")
+        coordinators.append((coordinator, profile))
     return coordinators
 
 
@@ -66,16 +76,13 @@ async def _async_set_scene(hass: HomeAssistant, call: ServiceCall) -> None:
     except ValueError as err:
         raise HomeAssistantError(str(err)) from err
 
-    payload: dict[str, object] = {SWITCH: 1, SCENE: scene, WORK_MODE: 1}
-    if "speed" in call.data:
-        payload[SCENE_SPEED] = call.data["speed"]
-
-    for coordinator in _coordinators_for_entities(hass, entity_ids):
-        if await coordinator.device.async_set_state(payload):
-            coordinator.data.update(payload)
-            coordinator.async_update_listeners()
-        else:
-            _LOGGER.warning("Failed to set CozyLife scene")
+    speed = call.data.get("speed")
+    for coordinator, profile in _coordinators_for_entities(hass, entity_ids, speed):
+        payload = profile.scene(scene, coordinator.data or {}, speed)
+        if not await coordinator.device.async_set_state(payload):
+            raise HomeAssistantError("Failed to send CozyLife scene")
+        coordinator.data.update(payload)
+        coordinator.async_update_listeners()
 
 
 def async_register_services(hass: HomeAssistant) -> None:

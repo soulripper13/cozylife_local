@@ -154,10 +154,11 @@ Compatible smart bulbs and light strips expose local light controls plus:
 
 *   **Countdown** (`DPID 13`) exposed as the same seconds-based countdown number pattern used by compatible plugs
 *   **Power-off Memory** (`DPID 9`) as a configuration switch where reported
-*   **Native scene effects** (`DPID 7`) as the light entity's effect list: Gradient/Jump/Breathing/Strobe rhythms over preset palettes (Rainbow, Sunset, Ocean, Party, Relax, Neon, Fire), plus **Effect speed** (`DPID 8`, 10-1000) as a number. Verified on the Music Rhythm Light Strip (`d50v0i`): the device only accepts palettes of 1, 2, 3 or 7 colours.
-*   **Work mode** (`DPID 2`: Static/Scene/Music (out)/DIY/Music (inc)), **Music effect** (`DPID 15`) and **Microphone sensitivity** (`DPID 10`, 1-10) for music-reactive strips
-*   **Power-on state** (`DPID 44`: Always on/Previous state/Always off) and **RGB order** (`DPID 11`) as configuration selects where reported
-*   **`cozylife_local.set_scene`** service for free-form scenes: a rhythm plus 1-7 hex colours (4-6 colours are padded to 7) and an optional speed
+*   **Light effects** depend on the device panel. Compatible RGB lights offer Gradient, Jump, Breathing and Strobe with seven palettes. Some bulbs also offer Good night, Reading, Work and Relax. DreamColor strips and matrix lights use numbered device presets.
+*   **Effect speed** is shown as a percentage (1–100%). Changing brightness alone keeps the active effect on supported lights.
+*   **Work mode**, **Music effect** and **Microphone sensitivity** (1–10) depend on the model. Music uses the device microphone. The integration does not stream audio from a phone.
+*   **Power-on state** (Always on, Previous state or Always off) and **RGB order** appear as configuration selects on compatible lights.
+*   **`cozylife_local.set_scene`** sends a custom palette to compatible RGB lights. Supply a rhythm, one to seven hex colours and optionally the device speed (10–1000). Palettes of four to six colours repeat to fill seven slots. For numbered presets, use the light's effect selector instead.
 
 The two APK-panel-verified AI-lamp profiles use this same local light entity.
 

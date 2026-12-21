@@ -11,26 +11,21 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 
 from .background_discovery import async_get_background_discovery
 from .const import (
+    LIGHT_COUNTDOWN,
     PLUG_CURRENT,
     PLUG_LED_STATUS,
     PLUG_OVERCURRENT_PROTECTION,
     PLUG_POWER_ON_STATE,
     PLUG_TIMER_STATUS,
     PLUG_VOLTAGE,
-    LIGHT_COUNTDOWN,
-    LIGHT_POWER_ON_STATE,
-    MIC_SENSITIVITY,
-    MUSIC_EFFECT,
-    RGB_ORDER,
-    SCENE,
-    SCENE_SPEED,
     SENSOR_HUMIDITY,
     SENSOR_TEMPERATURE,
     SLEEPING_SENSOR_ID_PREFIX,
 )
 from .cozylife_api import CozyLifeDevice
-from .discovery import classify_device, get_model_info
 from .debug import summarize_dpids
+from .discovery import classify_device, get_model_info
+from .light_profiles import LightProfile
 
 _LOGGER = logging.getLogger(__name__)
 _UPDATE_LOGGER = logging.getLogger(f"{__name__}.updates")
@@ -484,12 +479,7 @@ class CozyLifeCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _async_request_missing_powered_state(
         self, received_state: dict[str, Any]
     ) -> None:
-        """Request only advertised plug fields omitted by a state report.
-
-        The original local integration used this documented DPID query after a
-        partial plug state response. Keep it scoped to advertised plug fields;
-        it does not probe unknown product capabilities.
-        """
+        """Read missing plug fields or panel-specific light controls."""
         classification = getattr(self, "classification", None)
         if (
             self._uses_sensor_polling
@@ -511,41 +501,49 @@ class CozyLifeCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             candidate_dpids.update(SWITCH_OPTION_FOLLOWUP_DPIDS)
         if classification.supports_plug_metering:
             candidate_dpids.update(PLUG_METERING_FOLLOWUP_DPIDS)
+        optional = []
         if classification.is_light:
-            # attr:[0] inventories omit these on scene-capable strips
-            # (verified on pid d50v0i), so read them explicitly. The
-            # advertised-DPID filter below keeps the query scoped to
-            # capabilities the catalogue claims; a mixed query containing
-            # an unsupported DPID is rejected wholesale by the device.
-            candidate_dpids.update(
-                (
-                    LIGHT_COUNTDOWN,
-                    SCENE,
-                    SCENE_SPEED,
-                    MIC_SENSITIVITY,
-                    RGB_ORDER,
-                    MUSIC_EFFECT,
-                    LIGHT_POWER_ON_STATE,
-                )
-            )
+            candidate_dpids.add(LIGHT_COUNTDOWN)
+            # Panel-proven fields can be missing from the inventory (e.g.
+            # matrix scene index 19). Never mix these with the countdown.
+            profile = LightProfile(self.device)
+            optional = sorted(profile.fields - received_state.keys(), key=int)
 
         missing_dpids = [
             dpid
             for dpid in sorted(candidate_dpids, key=int)
             if dpid in advertised_dpids and dpid not in received_state
         ]
-        if not missing_dpids:
+        if not missing_dpids and not optional:
             return
 
         self._powered_followup_task = self.hass.async_create_background_task(
-            self._async_read_missing_powered_state(missing_dpids),
+            self._async_read_missing_powered_state(missing_dpids, optional),
             "cozylife powered DPID follow-up",
         )
 
-    async def _async_read_missing_powered_state(self, dpids: list[str]) -> None:
-        """Issue one serialized read for advertised fields omitted by a frame."""
+    async def _async_read_missing_powered_state(
+        self, dpids: list[str], optional: list[str]
+    ) -> None:
+        """Keep optional lighting reads isolated from established controls."""
         try:
-            await self.device.async_get_state(dpids)
+            if dpids:
+                await self.device.async_get_state(dpids)
+            if not optional or self._closed:
+                return
+            if not getattr(self, "_split_light_reads", False):
+                reply = await self.device.async_get_state(optional)
+                if reply and all(key in reply for key in optional):
+                    return
+                # A single unsupported field can reject the entire group.
+                # Avoid repeating that group or bursting retries on an outage.
+                if not self.device.is_connected:
+                    return
+                self._split_light_reads = True
+                self._light_read_index = 0
+            key = optional[self._light_read_index % len(optional)]
+            self._light_read_index += 1
+            await self.device.async_get_state([key])
         finally:
             self._powered_followup_task = None
 

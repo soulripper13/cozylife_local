@@ -52,6 +52,10 @@ def _light_module():
         ATTR_COLOR_TEMP_KELVIN="color_temp_kelvin")
     exec((root / "const.py").read_text(), namespace)
     exec((root / "effects.py").read_text(), namespace)
+    from test_sensor_transport import _load_coordinator
+    _load_coordinator()
+    from cozylife_local.light_profiles import LightProfile
+    namespace["LightProfile"] = LightProfile
     from collections.abc import Mapping
 
     namespace["Mapping"] = Mapping
@@ -71,7 +75,7 @@ def _light_module():
 def _entity(module, state, dpids=("1", "2", "3", "4", "5", "6", "16"), *, pid="legacy"):
     device = types.SimpleNamespace(pid=pid, dpid=list(dpids), device_id="test",
                                    async_set_state=AsyncMock(return_value=True))
-    coordinator = types.SimpleNamespace(device=device, data=dict(state))
+    coordinator = types.SimpleNamespace(device=device, data=dict(state), async_update_listeners=lambda: None)
     return module.CozyLifeLight(coordinator, types.SimpleNamespace(data={}, options={}))
 
 

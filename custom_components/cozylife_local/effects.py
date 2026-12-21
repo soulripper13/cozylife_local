@@ -24,7 +24,15 @@ RHYTHMS = ("Gradient", "Jump", "Breathing", "Strobe")
 
 # Preset palettes (hex RGB), mirroring the standalone local page.
 PALETTES: dict[str, tuple[str, ...]] = {
-    "Rainbow": ("#ff0000", "#ffaa00", "#ffee00", "#00dd44", "#00aaff", "#4400ff", "#ff00cc"),
+    "Rainbow": (
+        "#ff0000",
+        "#ffaa00",
+        "#ffee00",
+        "#00dd44",
+        "#00aaff",
+        "#4400ff",
+        "#ff00cc",
+    ),
     "Sunset": ("#ff4400", "#ff8800", "#ffcc33"),
     "Ocean": ("#0033ff", "#00aaff", "#00ffcc"),
     "Party": ("#ff0044", "#ffee00", "#00ff88", "#0044ff"),
@@ -78,31 +86,43 @@ def build_scene(rhythm: int, colours: list[str] | tuple[str, ...]) -> str:
         raise ValueError(f"invalid rhythm: {rhythm!r}")
     colours = pad_palette(colours)
     number = rhythm * 4 + _BAND_BY_COUNT[len(colours)]
-    groups = "".join(
-        "%04X%04XFFFF" % _hex_to_hs(colour) for colour in colours
-    )
+    groups = "".join("%04X%04XFFFF" % _hex_to_hs(colour) for colour in colours)
     return f"{number:02X}{groups}"
 
 
-def parse_scene(value: object) -> tuple[int, list[str]] | None:
-    """Parse a DPID 7 report into (rhythm, hex colours), or None."""
+def parse_scene(value: object) -> tuple[int, list[str | int]] | None:
+    """Return rhythm and RGB strings or integer white temperatures."""
     if not isinstance(value, str):
         return None
     value = value.strip().upper()
-    if len(value) < 14 or (len(value) - 2) % 12 or re.fullmatch(r"[0-9A-F]+", value) is None:
+    if (
+        len(value) < 14
+        or (len(value) - 2) % 12
+        or re.fullmatch(r"[0-9A-F]+", value) is None
+    ):
         return None
     number = int(value[:2], 16)
     if number > 15:
         return None
     rhythm, band = divmod(number, 4)
     count = _COUNT_BY_BAND[band]
-    groups = [value[2 + i * 12 : 2 + (i + 1) * 12] for i in range((len(value) - 2) // 12)]
+    groups = [
+        value[2 + i * 12 : 2 + (i + 1) * 12] for i in range((len(value) - 2) // 12)
+    ]
+    # APK panels fill unused slots with zeros. Never strip zeros from
+    # the active groups: zero is also a valid temperature.
+    if len(groups) == 7 and all(group == "0" * 12 for group in groups[count:]):
+        groups = groups[:count]
     if len(groups) != count:
         return None
     colours = []
     for group in groups:
         hue, sat = int(group[0:4], 16), int(group[4:8], 16)
-        if hue > 360 or sat > 1000:
+        temp = int(group[8:], 16)
+        if hue == sat == 0xFFFF and temp <= 1000:
+            colours.append(temp)
+            continue
+        if hue > 360 or sat > 1000 or temp != 0xFFFF:
             return None
         colours.append(_hs_to_hex(hue, sat))
     return rhythm, colours
@@ -126,8 +146,10 @@ def identify_effect(scene_value: object) -> str | None:
     parsed = parse_scene(scene_value)
     if parsed is None:
         return None
-    rhythm, colours = parsed
+    rhythm, _ = parsed
     for name, palette in PALETTES.items():
-        if build_scene(rhythm, palette).upper() == str(scene_value).strip().upper():
+        if build_scene(rhythm, palette).ljust(86, "0") == str(
+            scene_value
+        ).strip().upper().ljust(86, "0"):
             return f"{RHYTHMS[rhythm]} {name}"
     return CUSTOM_EFFECT

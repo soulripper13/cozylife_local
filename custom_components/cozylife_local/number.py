@@ -12,10 +12,11 @@ from .const import (
     LIGHT_COUNTDOWN,
     MIC_SENSITIVITY,
     PLUG_COUNTDOWN,
-    SCENE,
     SCENE_SPEED,
+    WORK_MODE,
 )
 from .coordinator import CozyLifeCoordinator
+from .light_profiles import LightProfile
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -42,9 +43,10 @@ async def async_setup_entry(
     if coordinator.classification.is_light:
         if LIGHT_COUNTDOWN in dpids:
             entities.append(CozyLifeLightCountdownNumber(coordinator))
-        if SCENE in dpids and SCENE_SPEED in dpids:
+        profile = LightProfile(coordinator.device)
+        if profile.speed:
             entities.append(CozyLifeSceneSpeedNumber(coordinator))
-        if MIC_SENSITIVITY in dpids:
+        if profile.mic:
             entities.append(CozyLifeMicSensitivityNumber(coordinator))
     if entities:
         async_add_entities(entities)
@@ -211,13 +213,20 @@ class CozyLifeLightNumberBase(
             return None
         if isinstance(raw, float) and raw != value:
             return None
+        if self._dpid == SCENE_SPEED:
+            return round(value / 10) if 10 <= value <= 1000 else None
         return value if self._minimum <= value <= self._maximum else None
 
     async def async_set_native_value(self, value: float) -> None:
         clamped = max(self._minimum, min(self._maximum, int(value)))
-        if await self.coordinator.device.async_set_state({self._dpid: clamped}):
-            self.coordinator.data[self._dpid] = clamped
-            self.async_write_ha_state()
+        payload = {self._dpid: clamped}
+        if self._dpid == SCENE_SPEED:
+            payload[self._dpid] *= 10
+        elif not LightProfile(self.coordinator.device).indexes:
+            payload[WORK_MODE] = 2
+        if await self.coordinator.device.async_set_state(payload):
+            self.coordinator.data.update(payload)
+            self.coordinator.async_update_listeners()
         else:
             _LOGGER.warning("Failed to set CozyLife DPID %s", self._dpid)
 
@@ -227,7 +236,9 @@ class CozyLifeLightNumberBase(
 
 
 class CozyLifeSceneSpeedNumber(CozyLifeLightNumberBase):
-    """Speed shared by the native DPID 7 scene effects (10-1000)."""
+    """Scene speed displayed as a percentage."""
+
+    _attr_native_unit_of_measurement = "%"
 
     def __init__(self, coordinator: CozyLifeCoordinator) -> None:
         super().__init__(
@@ -236,8 +247,8 @@ class CozyLifeSceneSpeedNumber(CozyLifeLightNumberBase):
             name="Effect speed",
             unique_suffix="effect_speed",
             icon="mdi:speedometer",
-            minimum=10,
-            maximum=1000,
+            minimum=1,
+            maximum=100,
         )
 
 

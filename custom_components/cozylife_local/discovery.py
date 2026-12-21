@@ -100,6 +100,7 @@ class ModelInfo:
     type_name: str
     model_name: str | None
     dpids: frozenset[str]
+    panels: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -165,6 +166,10 @@ def _load_model_catalog() -> dict[str, ModelInfo]:
                     model.get("device_model_name_en")
                     or model.get("device_model_name")
                     or model.get("n")
+                ),
+                panels=frozenset(
+                    item["url"] for item in model.get("mp") or []
+                    if isinstance(item, dict) and item.get("url")
                 ),
                 dpids=(
                     catalog_dpids
