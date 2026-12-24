@@ -964,3 +964,66 @@ def test_sensor_identity_reply_can_arrive_after_status_connect_budget():
         assert wire[1] == b""
 
     asyncio.run(asyncio.wait_for(exercise(), 6))
+
+
+@pytest.mark.parametrize("fragment_size", [1, 4])
+def test_split_metering_replies_allow_only_one_followup_per_refresh(fragment_size):
+    """Late fragments must merge without starting another chain of reads."""
+    from unittest.mock import AsyncMock
+
+    Coordinator = _load_coordinator()
+    from cozylife_local.discovery import classify_device, get_model_info
+
+    async def exercise():
+        model = get_model_info("jOURNt")
+        coordinator = object.__new__(Coordinator)
+        coordinator.classification = classify_device("jOURNt", model.type_code, model.dpids)
+        coordinator._uses_sensor_polling = False
+        coordinator._powered_report_count = 0
+        coordinator._powered_followup_task = None
+        coordinator.data = {}
+        coordinator.last_update_success = True
+        tasks = []
+
+        def schedule(coro, name):
+            task = asyncio.create_task(coro)
+            tasks.append(task)
+            return task
+
+        coordinator.hass = types.SimpleNamespace(async_create_background_task=schedule)
+        basic = {"1": 1, "26": 900, "28": 59}
+        fields = ["18", "19", "27", "29", "32"]
+
+        async def report(data):
+            await coordinator._async_handle_device_message({"cmd": 2, "msg": {"data": data}})
+
+        async def query(dpids):
+            assert dpids == fields
+            first = dict.fromkeys(fields[:fragment_size], 1)
+            await report(first)
+            return first
+
+        coordinator.device = types.SimpleNamespace(
+            pid="jOURNt", dpid=model.dpids,
+            async_request_properties=AsyncMock(return_value=True),
+            async_get_state=AsyncMock(side_effect=query),
+        )
+        for cycle in (1, 2):
+            await coordinator._async_get_local_state()
+            await report(basic)
+            assert len(tasks) == cycle
+            await tasks[-1]
+            assert coordinator._powered_followup_task is None
+            # The first fragment completed the waiter. Later frames are
+            # deliberately delivered after that task has fully exited.
+            for key in fields[fragment_size:]:
+                await report({key: cycle})
+            await report({"28": 60})
+            assert len(tasks) == cycle
+            assert coordinator.data == {
+                **basic, "28": 60, **dict.fromkeys(fields[:fragment_size], 1),
+                **dict.fromkeys(fields[fragment_size:], cycle),
+            }
+        assert coordinator.device.async_get_state.await_count == 2
+
+    asyncio.run(exercise())

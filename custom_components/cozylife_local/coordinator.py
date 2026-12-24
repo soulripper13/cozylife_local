@@ -121,6 +121,7 @@ class CozyLifeCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._sensor_status_task: asyncio.Task[None] | None = None
         self._identity_refresh_task: asyncio.Task[None] | None = None
         self._powered_followup_task: asyncio.Task[None] | None = None
+        self._switch_followup_sent = False
         self._next_powered_udp_retry_at = 0.0
         self._closed = False
         self._powered_report_count = 0
@@ -517,6 +518,14 @@ class CozyLifeCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if not missing_dpids and not optional:
             return
 
+        # A plug can deliver one read as several state frames. The first
+        # releases the waiter, so the task alone cannot guard late fragments.
+        # Keep merging every frame, but only query once per properties poll.
+        if not classification.is_light:
+            if getattr(self, "_switch_followup_sent", False):
+                return
+            self._switch_followup_sent = True
+
         self._powered_followup_task = self.hass.async_create_background_task(
             self._async_read_missing_powered_state(missing_dpids, optional),
             "cozylife powered DPID follow-up",
@@ -618,6 +627,8 @@ class CozyLifeCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # lock long enough to delay a user control command.
         if not hasattr(self, "_powered_state_evidence_at"):
             self._powered_state_evidence_at = time.monotonic()
+        # Arm before sending because the reader can run during the write.
+        self._switch_followup_sent = False
         reports_before_request = self._powered_report_count
         if not await self.device.async_request_properties(
             timeout=POWERED_DEVICE_AVAILABILITY_TIMEOUT_SECONDS
