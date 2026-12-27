@@ -535,25 +535,40 @@ class CozyLifeDevice:
         """Read a documented subset of locally advertised DPIDs."""
         return await self._async_get_state([int(dpid) for dpid in dpids])
 
-    async def async_request_properties(self, *, timeout: float | None = None) -> bool:
+    async def async_request_properties(
+        self, *, timeout: float | None = None, request_status: bool = False
+    ) -> bool:
         """Request powered properties through the APK's listener-based path.
 
         The CozyLife Wi-Fi client sends ``attr:[0]`` and routes the next local
         state frame through the device listener. The local write is the request
         completion; a later frame updates the coordinator independently.
-        The optional timeout bounds draining the write, not opening the socket.
+        Recovery can additionally request the APK's attr:[1] status refresh.
+        Both writes stay asynchronous; only actual state restores availability.
+        The optional timeout bounds draining each write, not opening the socket.
         """
         if self._status_lock is None:
             self._status_lock = asyncio.Lock()
 
         async with self._status_lock:
-            return (
-                await self._async_request_state(
-                    [0], wait_for_state=False, write_timeout=timeout,
-                    track_properties_response=True, retry_dropped_socket=True,
-                )
-                is not None
+            result = await self._async_request_state(
+                [0], wait_for_state=False, write_timeout=timeout,
+                track_properties_response=True, retry_dropped_socket=True,
             )
+            if result is None:
+                return False
+            if request_status and self._properties_requested_at is not None:
+                # SingleWifiDevice.refresh -> y5.c.E also sends attr:[1].
+                # Inventory-only replies do not restore state availability.
+                # Keep this bounded to one asynchronous status write per
+                # recovery refresh, using the same socket and deadline.
+                return (
+                    await self._async_request_state(
+                        [1], wait_for_state=False, write_timeout=timeout,
+                        track_properties_response=True, retry_dropped_socket=True,
+                    )
+                ) is not None
+            return True
 
     async def _async_get_state(self, attributes: list[int]) -> Optional[Dict[str, Any]]:
         """Request the selected APK state payload and await its state frame."""
