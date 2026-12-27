@@ -196,27 +196,34 @@ class CozyLifeBackgroundDiscovery:
         addresses = set(await async_get_ipv4_broadcast_addresses(self.hass))
         adapters = await async_get_adapters(self.hass)
         networks = set()
+        excluded_targets = set()
+        subnet_targets = set()
         for adapter in adapters:
-            if not adapter["enabled"]:
-                continue
             for ipv4 in adapter["ipv4"]:
                 interface = ipaddress.IPv4Interface(
                     f"{ipv4['address']}/{ipv4['network_prefix']}"
                 )
                 if (
-                    interface.ip.is_loopback
+                    not adapter["enabled"]
+                    or interface.ip.is_loopback
                     or interface.ip.is_unspecified
                     or interface.ip.is_multicast
                 ):
+                    excluded_targets.add(str(interface.network.broadcast_address))
                     continue
                 networks.add(interface.network)
                 # HA intentionally omits subnet broadcasts in its default-only
                 # case. Keep that subnet target too: limited broadcasts can
                 # follow a different route or be filtered independently.
                 if interface.network.prefixlen < 31:
-                    addresses.add(interface.network.broadcast_address)
+                    subnet_targets.add(str(interface.network.broadcast_address))
+                else:
+                    excluded_targets.add(str(interface.network.broadcast_address))
         self._enabled_ipv4_networks = tuple(networks)
-        self._broadcast_addresses = {str(address) for address in addresses}
+        self._broadcast_addresses = (
+            {str(address) for address in addresses}
+            - (excluded_targets - subnet_targets)
+        ) | subnet_targets
         self._broadcast_addresses.add("255.255.255.255")
 
     def is_address_on_enabled_network(self, address: str) -> bool | None:

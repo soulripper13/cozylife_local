@@ -68,7 +68,8 @@ def test_broadcast_avoids_disabled_loopback_and_point_to_point_peers():
             {"enabled": True, "ipv4": []},
         ]
         with patch.object(module, "async_get_ipv4_broadcast_addresses", AsyncMock(
-            return_value={"255.255.255.255"})), patch.object(
+            return_value={"255.255.255.255", "127.255.255.255",
+                          "192.0.2.255", "198.51.100.21", "203.0.113.7"})), patch.object(
             module, "async_get_adapters", AsyncMock(return_value=adapters)):
             await service._async_update_broadcast_addresses()
         assert service._broadcast_addresses == {"255.255.255.255"}
