@@ -11,6 +11,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from homeassistant import config_entries
+from homeassistant.components.network import async_get_ipv4_broadcast_addresses
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import discovery_flow
@@ -48,11 +49,24 @@ class UdpDiscoveredDevice:
 class _ApkUdpDiscoveryProtocol(asyncio.DatagramProtocol):
     """Parse the UDP reply shape cached by the Cozy Life APK."""
 
-    def __init__(self, found: Callable[[UdpDiscoveredDevice], None]) -> None:
+    def __init__(
+        self, found: Callable[[UdpDiscoveredDevice], None],
+        failed: Callable[[Exception], None] | None = None,
+    ) -> None:
         self._found = found
+        self._failed = failed
+        self.datagrams_received = 0
+        self.announcements_accepted = 0
+        self.address_mismatches = 0
+
+    def error_received(self, exc: Exception) -> None:
+        """Retire an endpoint that reports an asynchronous network error."""
+        if self._failed is not None:
+            self._failed(exc)
 
     def datagram_received(self, data: bytes, addr: tuple[str, int]) -> None:
         """Pass a valid DID/IP announcement to the shared cache."""
+        self.datagrams_received += 1
         try:
             frame = json.loads(data.decode("utf-8").split("\r\n", 1)[0])
             message = frame["msg"]
@@ -63,9 +77,11 @@ class _ApkUdpDiscoveryProtocol(asyncio.DatagramProtocol):
             if not isinstance(ip_address, str):
                 return
             address = ipaddress.IPv4Address(ip_address)
+            if ip_address != addr[0]:
+                self.address_mismatches += 1
+                return
             if (
-                ip_address != addr[0]
-                or address.is_loopback
+                address.is_loopback
                 or address.is_multicast
                 or address.is_unspecified
                 or address.is_reserved
@@ -76,6 +92,7 @@ class _ApkUdpDiscoveryProtocol(asyncio.DatagramProtocol):
 
         pid = message.get("pid")
         device_type_code = message.get("dtp")
+        self.announcements_accepted += 1
         self._found(
             UdpDiscoveredDevice(
                 device_id=device_id,
@@ -94,6 +111,11 @@ class CozyLifeBackgroundDiscovery:
     def __init__(self, hass: HomeAssistant) -> None:
         self.hass = hass
         self._transport: asyncio.DatagramTransport | None = None
+        self._protocol: _ApkUdpDiscoveryProtocol | None = None
+        self._receive_error = False
+        self._broadcast_addresses = {"255.255.255.255"}
+        self._broadcast_cycles = 0
+        self._announcements_received = 0
         self._broadcast_task: asyncio.Task[None] | None = None
         self._devices: dict[str, tuple[UdpDiscoveredDevice, float]] = {}
         # Each callback is owned by a config entry.  Keeping that ownership is
@@ -111,18 +133,22 @@ class CozyLifeBackgroundDiscovery:
 
     async def async_start(self) -> None:
         """Open the APK-style receive socket and begin its Wi-Fi cadence."""
-        if self._broadcast_task is not None:
+        if self._broadcast_task is not None and not self._broadcast_task.done():
             return
 
-        await self._async_open_receive_socket()
+        try:
+            await self._async_update_broadcast_addresses()
+            await self._async_open_receive_socket()
+        except OSError as err:
+            self._close_receive_socket()
+            _LOGGER.debug("CozyLife discovery startup will retry: %s", type(err).__name__)
         self._broadcast_task = self.hass.async_create_background_task(
             self._async_broadcast_loop(),
             "cozylife UDP discovery broadcaster",
         )
         _LOGGER.info(
-            "CozyLife UDP discovery opened its APK-style receive socket; sent %s "
-            "startup discovery request",
-            APK_NETWORK_CHANGE_BROADCAST_COUNT,
+            "CozyLife UDP discovery started with %s network target(s)",
+            len(self._broadcast_addresses),
         )
 
     async def _async_open_receive_socket(self) -> None:
@@ -130,19 +156,42 @@ class CozyLifeBackgroundDiscovery:
         if self._transport is not None:
             return
         loop = asyncio.get_running_loop()
+        protocol = _ApkUdpDiscoveryProtocol(
+            self._handle_device,
+            lambda err: self._handle_socket_error(protocol, err),
+        )
         transport, _protocol = await loop.create_datagram_endpoint(
-            lambda: _ApkUdpDiscoveryProtocol(self._handle_device),
+            lambda: protocol,
             local_addr=("0.0.0.0", 0),
             allow_broadcast=True,
         )
         self._transport = transport
+        self._protocol = protocol
+        self._receive_error = False
         self._send_broadcasts(APK_NETWORK_CHANGE_BROADCAST_COUNT)
 
     def _close_receive_socket(self) -> None:
         """Close the shared ephemeral discovery socket when the service stops."""
-        if self._transport is not None:
-            self._transport.close()
-            self._transport = None
+        transport = self._transport
+        self._transport = None
+        self._protocol = None
+        self._receive_error = False
+        if transport is not None:
+            transport.close()
+
+    def _handle_socket_error(
+        self, protocol: _ApkUdpDiscoveryProtocol, exc: Exception
+    ) -> None:
+        """Ignore late errors from a retired endpoint."""
+        if protocol is self._protocol:
+            self._receive_error = True
+            _LOGGER.debug("CozyLife UDP network error: %s", type(exc).__name__)
+
+    async def _async_update_broadcast_addresses(self) -> None:
+        """Use HA's enabled networks while retaining the APK default target."""
+        addresses = await async_get_ipv4_broadcast_addresses(self.hass)
+        self._broadcast_addresses = {str(address) for address in addresses}
+        self._broadcast_addresses.add("255.255.255.255")
 
     async def async_stop(self) -> None:
         """Stop the broadcaster and close the shared receive socket."""
@@ -216,7 +265,36 @@ class CozyLifeBackgroundDiscovery:
         """Repeat the APK daemon's command-0 broadcast every ten seconds."""
         while True:
             await asyncio.sleep(DISCOVERY_BROADCAST_INTERVAL_SECONDS)
-            self._send_broadcasts(1)
+            try:
+                await self._async_update_broadcast_addresses()
+                if (
+                    self._transport is None
+                    or self._transport.is_closing()
+                    or self._receive_error
+                ):
+                    self._close_receive_socket()
+                    await self._async_open_receive_socket()
+                else:
+                    self._send_broadcasts(1)
+                self._broadcast_cycles += 1
+                if self._broadcast_cycles % 6 == 0:
+                    protocol = self._protocol
+                    _LOGGER.debug(
+                        "CozyLife UDP discovery status: network_targets=%s "
+                        "announcements_received=%s socket_datagrams=%s "
+                        "socket_accepted=%s socket_address_mismatches=%s",
+                        len(self._broadcast_addresses),
+                        self._announcements_received,
+                        protocol.datagrams_received if protocol is not None else 0,
+                        protocol.announcements_accepted if protocol is not None else 0,
+                        protocol.address_mismatches if protocol is not None else 0,
+                    )
+            except OSError as err:
+                self._close_receive_socket()
+                _LOGGER.debug(
+                    "CozyLife UDP discovery will retry after network failure: %s",
+                    type(err).__name__,
+                )
 
     def _send_broadcasts(self, count: int) -> None:
         """Send APK command-0 frames through the listener's own socket."""
@@ -225,13 +303,25 @@ class CozyLifeBackgroundDiscovery:
             return
         for _ in range(count):
             request = {"cmd": 0, "pv": 0, "sn": _get_sn(), "msg": {}}
-            transport.sendto(
-                (json.dumps(request, separators=(",", ":")) + "\r\n").encode(),
-                ("255.255.255.255", COZYLIFE_UDP_DISCOVERY_PORT),
-            )
+            payload = (json.dumps(request, separators=(",", ":")) + "\r\n").encode()
+            sent = False
+            failure = None
+            for address in sorted(
+                getattr(self, "_broadcast_addresses", {"255.255.255.255"})
+            ):
+                try:
+                    transport.sendto(
+                        payload, (address, COZYLIFE_UDP_DISCOVERY_PORT)
+                    )
+                    sent = True
+                except OSError as err:
+                    failure = err
+            if not sent and failure is not None:
+                raise failure
 
     def _handle_device(self, device: UdpDiscoveredDevice) -> None:
         """Cache an APK reply, refresh known entries, or start one discovery flow."""
+        self._announcements_received = getattr(self, "_announcements_received", 0) + 1
         self._devices[device.device_id] = (device, time.monotonic())
         registration = self._entry_callbacks.get(device.device_id)
         callback = registration[1] if registration is not None else None

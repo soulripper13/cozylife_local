@@ -2,8 +2,37 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import logging
+import secrets
+from collections.abc import Callable
 from typing import Any
+
+
+_LOG_LABEL_KEY = secrets.token_bytes(16)
+
+
+def device_log_label(identity: str) -> str:
+    """Correlate one process's messages without publishing local identity.
+
+    A per-process key prevents labels derived from IPv4 addresses from being
+    matched against a precomputed table. Labels intentionally change on restart.
+    """
+    return hashlib.blake2s(
+        identity.encode("utf-8"), key=_LOG_LABEL_KEY, digest_size=6
+    ).hexdigest()
+
+
+class DeviceLogAdapter(logging.LoggerAdapter):
+    """Prefix a safe, current device/address label to a normal HA log record."""
+
+    def __init__(self, logger: logging.Logger, context: Callable[[], str]) -> None:
+        super().__init__(logger, {})
+        self._context = context
+
+    def process(self, msg, kwargs):
+        return f"[{self._context()}] {msg}", kwargs
 
 
 def summarize_frame(raw_frame: bytes) -> dict[str, Any]:
