@@ -2754,21 +2754,24 @@ def test_powered_udp_announcement_retries_unavailable_devices_with_rate_limit() 
             updates.append(data)
 
         coordinator.hass = types.SimpleNamespace(
+            async_create_background_task=lambda coro, name: asyncio.create_task(coro),
             config_entries=types.SimpleNamespace(async_update_entry=update_entry)
         )
         coordinator._entry = entry
+        coordinator._closed = False
         coordinator._powered_report_count = 0
         coordinator._uses_sensor_polling = False
-        coordinator.device = types.SimpleNamespace()
+        coordinator.device = types.SimpleNamespace(ip_address="10.0.0.44")
         coordinator.last_update_success = True
         coordinator._next_powered_udp_retry_at = 0.0
 
         current_address = "10.0.0.44"
 
-        async def update_ip_address(ip_address: str) -> bool:
+        async def update_ip_address(ip_address: str, **_kwargs) -> bool:
             nonlocal current_address
             moved = ip_address != current_address
             current_address = ip_address
+            coordinator.device.ip_address = ip_address
             return moved
 
         async def refresh() -> None:
@@ -2800,6 +2803,7 @@ def test_powered_udp_announcement_retries_unavailable_devices_with_rate_limit() 
 
             await coordinator.async_handle_discovered_address("10.0.0.45")
             await coordinator.async_handle_discovered_address("10.0.0.45")
+            await coordinator._address_task
             assert refreshes == [True, True, True]
             assert updates == [{"ip_address": "10.0.0.45"}]
 

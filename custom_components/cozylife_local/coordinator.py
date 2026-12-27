@@ -178,6 +178,26 @@ class CozyLifeCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if remaining > 0:
                 await asyncio.sleep(remaining)
 
+    async def _async_verify_powered_address(self, ip_address: str) -> None:
+        """Keep a boot-time announcement while TCP becomes ready."""
+        try:
+            async with asyncio.timeout(120):
+                moved = await self.device.async_update_ip_address(
+                    ip_address, retry_transport=True
+                )
+        except TimeoutError:
+            _LOGGER.debug("CozyLife address verification expired")
+            return
+        if moved and not self._closed:
+            self.hass.config_entries.async_update_entry(
+                self._entry, data={**self._entry.data, "ip_address": ip_address}
+            )
+            self._next_powered_udp_retry_at = (
+                time.monotonic()
+                + POWERED_DEVICE_AVAILABILITY_INTERVAL.total_seconds()
+            )
+            await self.async_request_refresh()
+
     async def _async_verify_sensor_address(self, ip_address: str) -> None:
         """Retain a single candidate across missed wakes without blocking polling."""
         try:
@@ -213,6 +233,21 @@ class CozyLifeCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     "cozylife sensor address verification",
                 )
                 return
+        if not self._uses_sensor_polling and ip_address != self.device.ip_address:
+            task = getattr(self, "_address_task", None)
+            if task and not task.done():
+                if self._candidate_ip == ip_address:
+                    return
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+                if self._closed or self._address_task is not task:
+                    return
+            self._candidate_ip = ip_address
+            self._address_task = self.hass.async_create_background_task(
+                self._async_verify_powered_address(ip_address),
+                "cozylife powered address verification",
+            )
+            return
         moved = await self.device.async_update_ip_address(ip_address)
         if getattr(self, "_closed", False):
             return
