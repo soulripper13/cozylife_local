@@ -11,7 +11,10 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from homeassistant import config_entries
-from homeassistant.components.network import async_get_ipv4_broadcast_addresses
+from homeassistant.components.network import (
+    async_get_adapters,
+    async_get_ipv4_broadcast_addresses,
+)
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import discovery_flow
@@ -114,6 +117,7 @@ class CozyLifeBackgroundDiscovery:
         self._protocol: _ApkUdpDiscoveryProtocol | None = None
         self._receive_error = False
         self._broadcast_addresses = {"255.255.255.255"}
+        self._enabled_ipv4_networks: tuple[ipaddress.IPv4Network, ...] = ()
         self._broadcast_cycles = 0
         self._announcements_received = 0
         self._broadcast_task: asyncio.Task[None] | None = None
@@ -189,9 +193,57 @@ class CozyLifeBackgroundDiscovery:
 
     async def _async_update_broadcast_addresses(self) -> None:
         """Use HA's enabled networks while retaining the APK default target."""
-        addresses = await async_get_ipv4_broadcast_addresses(self.hass)
+        addresses = set(await async_get_ipv4_broadcast_addresses(self.hass))
+        adapters = await async_get_adapters(self.hass)
+        networks = set()
+        for adapter in adapters:
+            if not adapter["enabled"]:
+                continue
+            for ipv4 in adapter["ipv4"]:
+                interface = ipaddress.IPv4Interface(
+                    f"{ipv4['address']}/{ipv4['network_prefix']}"
+                )
+                if (
+                    interface.ip.is_loopback
+                    or interface.ip.is_unspecified
+                    or interface.ip.is_multicast
+                ):
+                    continue
+                networks.add(interface.network)
+                # HA intentionally omits subnet broadcasts in its default-only
+                # case. Keep that subnet target too: limited broadcasts can
+                # follow a different route or be filtered independently.
+                if interface.network.prefixlen < 31:
+                    addresses.add(interface.network.broadcast_address)
+        self._enabled_ipv4_networks = tuple(networks)
         self._broadcast_addresses = {str(address) for address in addresses}
         self._broadcast_addresses.add("255.255.255.255")
+
+    def is_address_on_enabled_network(self, address: str) -> bool | None:
+        """Describe local broadcast reachability without exposing any address."""
+        if not self._enabled_ipv4_networks:
+            return None
+        try:
+            target = ipaddress.IPv4Address(address)
+        except ValueError:
+            return None
+        return any(target in network for network in self._enabled_ipv4_networks)
+
+    def get_diagnostic_data(self, target: str | None) -> dict[str, object]:
+        """Summarize broadcast visibility without local network identifiers."""
+        protocol = self._protocol
+        return {
+            "running": self.is_running,
+            "broadcast_targets": len(self._broadcast_addresses),
+            "enabled_ipv4_networks": len(self._enabled_ipv4_networks),
+            "target_on_enabled_ipv4_network": (
+                self.is_address_on_enabled_network(target) if target else None
+            ),
+            "datagrams_on_current_socket": (
+                protocol.datagrams_received if protocol is not None else 0
+            ),
+            "accepted_announcements": self._announcements_received,
+        }
 
     async def async_stop(self) -> None:
         """Stop the broadcaster and close the shared receive socket."""
@@ -281,9 +333,11 @@ class CozyLifeBackgroundDiscovery:
                     protocol = self._protocol
                     _LOGGER.debug(
                         "CozyLife UDP discovery status: network_targets=%s "
-                        "announcements_received=%s socket_datagrams=%s "
+                        "enabled_ipv4_networks=%s announcements_received=%s "
+                        "socket_datagrams=%s "
                         "socket_accepted=%s socket_address_mismatches=%s",
                         len(self._broadcast_addresses),
+                        len(self._enabled_ipv4_networks),
                         self._announcements_received,
                         protocol.datagrams_received if protocol is not None else 0,
                         protocol.announcements_accepted if protocol is not None else 0,

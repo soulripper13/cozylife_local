@@ -486,6 +486,10 @@ def _load_background_discovery():
     async def async_get_ipv4_broadcast_addresses(_hass):
         return {"255.255.255.255"}
 
+    async def async_get_adapters(_hass):
+        return []
+
+    network.async_get_adapters = async_get_adapters
     network.async_get_ipv4_broadcast_addresses = async_get_ipv4_broadcast_addresses
     sys.modules["homeassistant.components"] = components
     sys.modules["homeassistant.components.network"] = network
