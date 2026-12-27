@@ -98,7 +98,7 @@ Once your device is connected to Wi-Fi, add CozyLife Local to Home Assistant:
 Settings ➔ Devices & Services ➔ + Add Integration ➔ CozyLife Local
 ```
 
-Choose **Enable local network discovery** and click **Submit**. The integration creates one persistent discovery controller with no fields. It sends the APK-style UDP/6095 discovery frame at startup and then every 10 seconds. A newly announced supported Wi-Fi device appears in Home Assistant's normal discovered-device card; click **Add** to create its entry from the captured DID, PID, and IP plus the APK model catalogue DPID profile. Adding does not require a synchronous TCP inventory reply.
+Choose **Enable local network discovery** and click **Submit**. The integration creates one persistent discovery controller with no fields. It sends the APK-style UDP/6095 discovery frame at startup and then every 10 seconds, using Home Assistant's enabled IPv4 broadcast networks. Discovery retries after local network or UDP socket errors. A newly announced supported Wi-Fi device appears in Home Assistant's normal discovered-device card; click **Add** to create its entry from the captured DID, PID, and IP plus the APK model catalogue DPID profile. Adding does not require a synchronous TCP inventory reply.
 
 For a supported sleeping temperature/humidity sensor, the same saved announcement creates the entry and then begins 250 ms known-address status probing. This is a local connection-attempt cadence, not a claimed device wake or reporting schedule.
 
@@ -214,12 +214,14 @@ Open **Settings → Devices & services → CozyLife Local**, use its three-dot m
 
 The integration summarizes protocol shape and DPID names only. It intentionally omits local IP addresses, device IDs, and raw state values from its debug output. You may also use Home Assistant's normal logger configuration if required, but do not publish private network details.
 
+Debug transport messages include opaque device and address labels so requests, replies, and connection failures can be distinguished across devices. The labels do not contain IP addresses or device IDs, and change when Home Assistant restarts. A changed target address changes its address label while a known device retains its device label within that session. Discovery also logs periodic network-target and receive counters, including rejected source-address mismatches. A queued powered-device query is logged separately from an actual incoming state report.
+
 ### Step 2: Locate the Handshake Log
 Go to `Settings ➔ System ➔ Logs` and search for `cozylife_local`. Useful lines include local transport success or failure, discovery routing, and received DPID names:
 
 ```text
-[COZYLIFE] Successfully fetched state with DPIDs: ['1', '2', '26', '27', '28', '29', '42']
-Received CozyLife frame: {'cmd': 2, 'res': 0, 'msg': {'attr': [1, 2, 26, 27, 28, 29, 42]}}
+[device=<opaque label> address=<opaque label>] Received CozyLife frame: {'cmd': 2, 'res': 0, 'msg': {'attr': [1, 2, 26, 27, 28, 29, 42], 'data_dpids': ['1', '2', '26', '27', '28', '29', '42']}}
+[COZYLIFE] Received local state report with DPIDs: ['1', '2', '26', '27', '28', '29', '42']
 ```
 
 ### Step 3: Open a GitHub Issue

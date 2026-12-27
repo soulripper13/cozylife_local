@@ -24,7 +24,7 @@ from .const import (
     SLEEPING_SENSOR_ID_PREFIX,
 )
 from .cozylife_api import CozyLifeDevice
-from .debug import summarize_dpids
+from .debug import device_log_label, summarize_dpids
 from .discovery import classify_device, get_model_info
 from .light_profiles import LightProfile
 
@@ -114,7 +114,7 @@ class CozyLifeCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         super().__init__(
             hass,
             _UPDATE_LOGGER,
-            name="CozyLife device",
+            name=f"CozyLife device {device_log_label(device.device_id or device.ip_address)}",
             update_interval=interval,
             config_entry=entry,
         )
@@ -762,11 +762,16 @@ class CozyLifeCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     data={**self._entry.data, "ip_address": self.device.ip_address},
                 )
 
-            # The APK uses attr:[1] for sensor status and attr:[0] for powered
-            # product state. Both are delivered as listener frames and may be
-            # partial.
+            # Both sensor status and powered properties are delivered as
+            # listener frames and may be partial. Powered recovery also uses
+            # the APK's separate attr:[1] refresh when state is missing.
             state_data = self._preserve_environment_measurements(state_data)
-            _LOGGER.debug("[COZYLIFE] Successfully fetched state with DPIDs: %s", summarize_dpids(state_data))
+            _LOGGER.debug(
+                "[COZYLIFE] %s with DPIDs: %s",
+                "Fetched sensor state" if self._uses_sensor_polling
+                else "Queued powered state request; retained cached state",
+                summarize_dpids(state_data),
+            )
             return state_data
 
         except UpdateFailed:

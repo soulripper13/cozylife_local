@@ -7,7 +7,7 @@ import time
 from typing import Any, Callable, Dict, List, Optional
 
 from .discovery import get_model_info
-from .debug import summarize_frame
+from .debug import DeviceLogAdapter, device_log_label, summarize_frame
 
 _LOGGER = logging.getLogger(__name__)
 _RAW_LOGGER = logging.getLogger(f"{__name__}.raw")
@@ -34,6 +34,9 @@ class CozyLifeDevice:
 
     def __init__(self, ip_address: str, timeout: float = 3.0):
         self._ip_address = ip_address
+        self._log_identity: str | None = None
+        self._logger = DeviceLogAdapter(_LOGGER, lambda: self.log_context)
+        self._raw_logger = DeviceLogAdapter(_RAW_LOGGER, lambda: self.log_context)
         self._timeout = timeout
         self._reader: Optional[asyncio.StreamReader] = None
         self._writer: Optional[asyncio.StreamWriter] = None
@@ -58,6 +61,15 @@ class CozyLifeDevice:
         self._tcp_user_timeout_ms: int | None = None
         self.last_frame_received_at: float | None = None
         self._properties_requested_at: float | None = None
+
+    @property
+    def log_context(self) -> str:
+        """Return process-local labels for the device and current target."""
+        identity = self._log_identity or self._device_id or self._ip_address
+        return (
+            f"device={device_log_label(identity)} "
+            f"address={device_log_label(self._ip_address)}"
+        )
 
     def set_tcp_user_timeout(self, milliseconds: int) -> None:
         """Bound unacknowledged TCP data without timing sensor reports."""
@@ -146,6 +158,7 @@ class CozyLifeDevice:
                     # connect budget. Preserve the known model's wire framing.
                     candidate = CozyLifeDevice(ip_address)
                     candidate._pid = self._pid
+                    candidate._log_identity = self._device_id
                     try:
                         info = await candidate._send_receive(CMD_INFO, {})
                     finally:
@@ -170,7 +183,7 @@ class CozyLifeDevice:
                 return False
             await self.async_close()
             self._ip_address = ip_address
-        _LOGGER.info("CozyLife device address refreshed")
+        self._logger.info("CozyLife device address refreshed")
         return True
 
     def restore_from_cache(self, device_id: str, pid: str, device_type_code: str, dpids: List[str]) -> None:
@@ -216,7 +229,7 @@ class CozyLifeDevice:
             # Android's network-change callback, HA may receive no notification.
             # Retire an unanswered powered query before the next operation;
             # do not wait here or replay a possibly executed user command.
-            _RAW_LOGGER.debug("Reconnecting after unanswered CozyLife properties request")
+            self._raw_logger.debug("Reconnecting after unanswered CozyLife properties request")
             self._disconnect()
         if self._writer and not self._writer.is_closing():
             return
@@ -231,14 +244,14 @@ class CozyLifeDevice:
             if self._writer and not self._writer.is_closing():
                 return
             try:
-                _RAW_LOGGER.debug("Opening persistent CozyLife socket")
+                self._raw_logger.debug("Opening persistent CozyLife socket")
                 reader, writer = await asyncio.wait_for(
                     asyncio.open_connection(self._ip_address, COZYLIFE_PORT),
                     timeout=self._timeout if timeout is None else timeout,
                 )
             except (asyncio.TimeoutError, ConnectionRefusedError, OSError) as err:
                 self._last_transport_error = type(err).__name__
-                _RAW_LOGGER.debug("Could not open CozyLife socket: %s", type(err).__name__)
+                self._raw_logger.debug("Could not open CozyLife socket: %s", type(err).__name__)
                 self._disconnect()
                 raise
 
@@ -265,7 +278,7 @@ class CozyLifeDevice:
                 name="cozylife-reader",
             )
             self._last_transport_error = None
-            _RAW_LOGGER.debug("Connected persistent CozyLife socket")
+            self._raw_logger.debug("Connected persistent CozyLife socket")
 
     def _disconnect(self) -> None:
         """Close the socket and release callers waiting for a response."""
@@ -316,21 +329,21 @@ class CozyLifeDevice:
             while True:
                 raw_frame = await reader.readline()
                 if not raw_frame:
-                    _RAW_LOGGER.debug("Persistent CozyLife socket reached EOF")
+                    self._raw_logger.debug("Persistent CozyLife socket reached EOF")
                     return
                 if self._reader is not reader or self._writer is not writer:
                     return
                 try:
                     frame = json.loads(raw_frame.decode("utf8").strip())
                 except (json.JSONDecodeError, UnicodeDecodeError) as err:
-                    _LOGGER.warning("Invalid CozyLife frame: %s", type(err).__name__)
+                    self._logger.warning("Invalid CozyLife frame: %s", type(err).__name__)
                     continue
 
                 if not isinstance(frame, dict):
-                    _LOGGER.debug("Ignoring non-object CozyLife frame")
+                    self._logger.debug("Ignoring non-object CozyLife frame")
                     continue
 
-                _RAW_LOGGER.debug("Received CozyLife frame: %s", summarize_frame(raw_frame))
+                self._raw_logger.debug("Received CozyLife frame: %s", summarize_frame(raw_frame))
                 self.last_frame_received_at = time.time()
                 message = frame.get("msg")
                 sent_sn = frame.get("sn")
@@ -377,11 +390,11 @@ class CozyLifeDevice:
                         if inspect.isawaitable(result):
                             await result
                     except Exception:  # noqa: BLE001 - listener is integration code.
-                        _LOGGER.exception(
+                        self._logger.exception(
                             "Error dispatching CozyLife frame",
                         )
         except (ConnectionError, OSError) as err:
-            _LOGGER.debug("Persistent CozyLife connection ended: %s", type(err).__name__)
+            self._logger.debug("Persistent CozyLife connection ended: %s", type(err).__name__)
         finally:
             if self._reader is reader and self._writer is writer:
                 self._disconnect()
@@ -402,14 +415,14 @@ class CozyLifeDevice:
             if cmd == CMD_SET and self._pid == "SMyw4R":
                 self._scene_request = (sent_sn, next(iter(payload)))
             encoded_message = self._encode_message(message)
-            _RAW_LOGGER.debug("Sending CozyLife frame: %s", summarize_frame(encoded_message))
+            self._raw_logger.debug("Sending CozyLife frame: %s", summarize_frame(encoded_message))
             writer.write(encoded_message)
             await asyncio.wait_for(writer.drain(), timeout=self._timeout)
             try:
                 timeout = 6.0 if cmd == CMD_SET and self._scene_request else self._timeout
                 return await asyncio.wait_for(asyncio.shield(response), timeout=timeout)
             except asyncio.TimeoutError:
-                _LOGGER.warning("Timeout waiting for a CozyLife response")
+                self._logger.warning("Timeout waiting for a CozyLife response")
                 # A persistent socket whose peer stopped answering is not a
                 # usable transport for the next request.  Discard it so the
                 # next attempt performs a clean local reconnect.
@@ -418,7 +431,7 @@ class CozyLifeDevice:
             finally:
                 self._pending_responses.pop(sent_sn, None)
         except (asyncio.TimeoutError, ConnectionRefusedError, OSError) as err:
-            _RAW_LOGGER.debug("CozyLife request transport failure: %s", type(err).__name__)
+            self._raw_logger.debug("CozyLife request transport failure: %s", type(err).__name__)
             self._disconnect_if_current(writer)
             return None
         finally:
@@ -445,7 +458,7 @@ class CozyLifeDevice:
                 return False
             message = self._create_message(cmd, payload)
             encoded_message = self._encode_message(message)
-            _RAW_LOGGER.debug("Sending CozyLife frame: %s", summarize_frame(encoded_message))
+            self._raw_logger.debug("Sending CozyLife frame: %s", summarize_frame(encoded_message))
             writer.write(encoded_message)
             await asyncio.wait_for(writer.drain(), timeout=self._timeout)
             return True
@@ -481,7 +494,7 @@ class CozyLifeDevice:
         # Step 1: Get basic device info (did, pid, dtp)
         info_msg = await self._send_receive(CMD_INFO, {})
         if not info_msg or not all(k in info_msg for k in ['did', 'pid', 'dtp']):
-            _LOGGER.warning("Device info query failed or omitted required fields")
+            self._logger.warning("Device info query failed or omitted required fields")
             return False
 
         self._device_id = info_msg['did']
@@ -499,14 +512,14 @@ class CozyLifeDevice:
             query_msg = await self._send_receive(CMD_QUERY, {})
             if query_msg and ('attr' in query_msg or 'data' in query_msg):
                 break
-            _LOGGER.debug(
+            self._logger.debug(
                 "DPID query attempt %s/%s failed",
                 attempt,
                 DPID_QUERY_ATTEMPTS,
             )
 
         if not query_msg:
-            _LOGGER.warning("Failed to query DPID list from CozyLife device")
+            self._logger.warning("Failed to query DPID list from CozyLife device")
             # We can still proceed with a minimal setup if this fails
             self._dpid = self._catalog_backed_dpids([], model_info)
             return True # Return true as we have the basic info
@@ -519,7 +532,7 @@ class CozyLifeDevice:
             observed_dpids = []
         self._dpid = self._catalog_backed_dpids(observed_dpids, model_info)
 
-        _LOGGER.info(
+        self._logger.info(
             "Successfully discovered CozyLife device locally: PID=%s, Type=%s, DPIDs=%s",
             self.pid,
             self.device_type_code,
@@ -628,7 +641,7 @@ class CozyLifeDevice:
 
             message = self._create_message(CMD_QUERY, {"attr": attributes})
             encoded_message = self._encode_message(message)
-            _RAW_LOGGER.debug("Sending CozyLife frame: %s", summarize_frame(encoded_message))
+            self._raw_logger.debug("Sending CozyLife frame: %s", summarize_frame(encoded_message))
             if track_properties_response and self._properties_requested_at is None:
                 # Start before drain yields: the reader may deliver the reply
                 # during that await. Repeated discovery must not extend this.
@@ -648,7 +661,7 @@ class CozyLifeDevice:
                 # A short no-reply window is the normal sleeping-sensor case,
                 # not an integration error. Keep it available for diagnostics
                 # without flooding the Home Assistant log at warning level.
-                _LOGGER.debug(
+                self._logger.debug(
                     "Timeout waiting for an APK-style CozyLife state frame",
                 )
                 return None
@@ -672,7 +685,7 @@ class CozyLifeDevice:
             ):
                 # Replay only the read-only powered poll, once. Interactive
                 # commands may already have taken effect before a write fails.
-                _RAW_LOGGER.debug("Retrying powered properties after the existing socket dropped")
+                self._raw_logger.debug("Retrying powered properties after the existing socket dropped")
                 return await self._async_request_state(
                     attributes,
                     wait_for_state=False,

@@ -480,6 +480,15 @@ def _load_background_discovery():
     discovery_flow.async_create_flow = lambda *_args, **_kwargs: None
     sys.modules["homeassistant.helpers"] = helpers
     sys.modules["homeassistant.helpers.discovery_flow"] = discovery_flow
+    components = types.ModuleType("homeassistant.components")
+    network = types.ModuleType("homeassistant.components.network")
+
+    async def async_get_ipv4_broadcast_addresses(_hass):
+        return {"255.255.255.255"}
+
+    network.async_get_ipv4_broadcast_addresses = async_get_ipv4_broadcast_addresses
+    sys.modules["homeassistant.components"] = components
+    sys.modules["homeassistant.components.network"] = network
     sys.modules.pop("cozylife_local.background_discovery", None)
     from cozylife_local import background_discovery
 
@@ -2649,6 +2658,7 @@ def test_powered_device_keeps_periodic_availability_refresh() -> None:
     try:
         device = types.SimpleNamespace(
             pid="light",
+            device_id=None,
             device_type_code="00",
             dpid=["1"],
             ip_address="192.0.2.50",
@@ -3286,7 +3296,11 @@ def test_coordinator_log_label_omits_local_identity() -> None:
     )
     coordinator = Coordinator(object(), device, object())
 
-    assert coordinator.name == "CozyLife device"
+    assert coordinator.name.startswith("CozyLife device ")
+    assert device.ip_address not in coordinator.name
+    assert device.device_id not in coordinator.name
+    from cozylife_local.debug import device_log_label
+    assert coordinator.name.endswith(device_log_label(device.device_id))
 
 
 def test_discovery_rechecks_conflicts_after_catalog_load() -> None:
