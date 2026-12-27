@@ -56,6 +56,8 @@ _PANEL_LIGHT_DPIDS = {
 # The generic category-22 catalog lists only its shared AI service DPIDs, so
 # retain this panel-specific local control separately from those services.
 _PANEL_AI_EXPRESSION_DPIDS = {"Eklp7l": frozenset({"211"})}
+# Verified Wi-Fi fan models. Motor category alone also includes curtains.
+LOCAL_FAN_PIDS = frozenset({"Sbvq82", "tG3wzK", "blEGaW", "tJzvPV"})
 _SWITCH_GANG_DPIDS = ("2", "4", "6", "8", "10", "12", "14", "16")
 _NAMED_GANG_COUNTS = {
     "one": 1,
@@ -350,7 +352,12 @@ def classify_device(
     # The APK catalogue identifies these as Wi-Fi motors and the vendor DPID
     # table defines their relay, speed, and wind-mode controls.  They need the
     # native fan platform rather than being mistaken for a multi-gang relay.
-    is_fan = is_local_transport and is_known_motor and SWITCH in dpid_set
+    is_fan = (
+        is_local_transport
+        and is_known_motor
+        and pid in LOCAL_FAN_PIDS
+        and SWITCH in dpid_set
+    )
     is_energy_storage = bool(
         model_info
         and model_info.network_type == "02"

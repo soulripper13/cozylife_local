@@ -107,6 +107,18 @@ class LightProfile:
             and "2026092310000000" in panels
             and {"1", "2", "4", "7", "8"} <= ids
         )
+        # These conventional panels send 65535 on inactive static channels.
+        # Do not apply that envelope to packed DreamColor or Symphony controls.
+        self.static_sentinels = bool(
+            panels & PALETTE
+            and {"2", "3", "5", "6"} <= ids
+            and not self.indexes
+            and not self.symphony
+            and device.pid != "v3sjfa"
+        )
+        self.white_sentinels = self.static_sentinels or (
+            device.pid == "v3sjfa" and {"3", "5", "6"} <= ids
+        )
         self.effects = list(symphony.PRESETS if self.symphony else self.indexes)
         if self.native_picker:
             self.effects.extend(_PICKER)

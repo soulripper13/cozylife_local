@@ -157,6 +157,12 @@ class CozyLifeLight(CoordinatorEntity[CozyLifeCoordinator], LightEntity):
         """Return the color mode of the light."""
         if self._dreamcolor_white_value() is not None:
             return ColorMode.COLOR_TEMP
+        if (
+            self._profile.white_sentinels
+            and _valid_color_component(self.coordinator.data.get(TEMP), 1000)
+            and _parse_color_hex(self.coordinator.data.get(COLOR_HEX)) is None
+        ):
+            return ColorMode.COLOR_TEMP
         if _parse_color_hex(self.coordinator.data.get(COLOR_HEX)) is not None:
             return ColorMode.HS
         # The original integration determines color mode based on which values are valid (< 60000)
@@ -213,6 +219,12 @@ class CozyLifeLight(CoordinatorEntity[CozyLifeCoordinator], LightEntity):
     def hs_color(self) -> Optional[tuple[float, float]]:
         """Return the hs color value."""
         if self._dreamcolor_white_value() is not None:
+            return None
+        if (
+            self._profile.white_sentinels
+            and _valid_color_component(self.coordinator.data.get(TEMP), 1000)
+            and _parse_color_hex(self.coordinator.data.get(COLOR_HEX)) is None
+        ):
             return None
         parsed = _parse_color_hex(self.coordinator.data.get(COLOR_HEX))
         if parsed is not None:
@@ -325,11 +337,15 @@ class CozyLifeLight(CoordinatorEntity[CozyLifeCoordinator], LightEntity):
                 # Convert HA's Hue 0-360, Sat 0-100 to device's Hue 0-360, Sat 0-1000
                 payload[HUE] = round(hs_color[0])
                 payload[SAT] = round(hs_color[1] * 10)
+                if self._profile.static_sentinels:
+                    payload[TEMP] = 65535
 
         if ATTR_COLOR_TEMP_KELVIN in kwargs and TEMP in self.coordinator.device.dpid:
             ha_kelvin = kwargs[ATTR_COLOR_TEMP_KELVIN]
             normalized_val = (ha_kelvin - self._min_kelvin) / (self._max_kelvin - self._min_kelvin)
             payload[TEMP] = round(max(0, min(1000, normalized_val * 1000)))
+            if self._profile.white_sentinels:
+                payload.update({HUE: 65535, SAT: 65535})
 
         if ATTR_EFFECT in kwargs:
             scene = self._profile.command(kwargs[ATTR_EFFECT], self.coordinator.data or {})

@@ -31,7 +31,7 @@ DATA_DISCOVERY_STOP_UNSUB = "background_udp_discovery_stop_unsub"
 DISCOVERY_BROADCAST_INTERVAL_SECONDS = 10.0
 APK_NETWORK_CHANGE_BROADCAST_COUNT = 1
 # WifiUdpServer.isLocalhostOnline() expires an announced device after 15 s.
-# Keep the same presence boundary before issuing a powered-device health read.
+# Retain this routing-cache inspection boundary independently of HA availability.
 APK_LOCAL_PRESENCE_CACHE_SECONDS = 15.0
 
 
