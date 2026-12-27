@@ -1027,3 +1027,208 @@ def test_split_metering_replies_allow_only_one_followup_per_refresh(fragment_siz
         assert coordinator.device.async_get_state.await_count == 2
 
     asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("failure", ["refused", "silent"])
+def test_powered_address_change_survives_one_missed_boot_probe(failure):
+    """One UDP announcement must survive TCP becoming ready after the probe."""
+    from unittest.mock import AsyncMock, Mock
+
+    Coordinator = _load_coordinator()
+    Device = _load_api()
+
+    async def exercise():
+        requests = []
+        clients = []
+        closed = []
+        server = None
+        c = object.__new__(Coordinator)
+        c._uses_sensor_polling = False
+        c._closed = False
+        c.last_update_success = False
+        c._next_powered_udp_retry_at = 0
+        c._entry = types.SimpleNamespace(data={"ip_address": "192.0.2.1"})
+        c.device = Device("192.0.2.1")
+        c.device.restore_from_cache("relay", "h38t1p", "00", ["1"])
+        save = Mock()
+        c.hass = types.SimpleNamespace(
+            async_create_background_task=lambda coro, name: asyncio.create_task(coro),
+            config_entries=types.SimpleNamespace(async_update_entry=save),
+        )
+        report = asyncio.Event()
+        c.device.set_message_listener(lambda frame: report.set())
+        c.async_request_refresh = AsyncMock(side_effect=c.device.async_request_properties)
+
+        async def peer(reader, writer):
+            clients.append(writer)
+            try:
+                while raw := await reader.readline():
+                    req = json.loads(raw)
+                    requests.append(req["cmd"])
+                    if failure == "silent" and len(requests) == 1:
+                        await reader.read()
+                        return
+                    msg = {"did": "relay", "pid": "h38t1p"} if req["cmd"] == 0 else {"data": {"1": 1}}
+                    writer.write((json.dumps({"cmd": req["cmd"], "sn": req["sn"], "res": 0, "msg": msg}) + "\r\n").encode())
+                    await writer.drain()
+            finally:
+                closed.append(writer)
+                writer.close()
+                await writer.wait_closed()
+
+        # Reserve a port, then keep it closed for the first identity attempt.
+        listener = await asyncio.start_server(peer, "127.0.0.1", 0)
+        port = listener.sockets[0].getsockname()[1]
+        if failure == "refused":
+            listener.close()
+            await listener.wait_closed()
+        else:
+            server = listener
+        original = Device._send_receive
+        attempts = []
+
+        async def identity(device, cmd, payload):
+            nonlocal server
+            attempts.append(time.monotonic())
+            result = await original(device, cmd, payload)
+            if len(attempts) == 1:
+                assert result is None
+                if server is None:
+                    server = await asyncio.start_server(peer, "127.0.0.1", port)
+            return result
+
+        try:
+            with patch("cozylife_local.cozylife_api.COZYLIFE_PORT", port), patch.object(Device, "_send_receive", identity):
+                # No further announcements are delivered after this call.
+                await c.async_handle_discovered_address("127.0.0.1")
+                task = getattr(c, "_address_task", None)
+                assert task is not None
+                await asyncio.wait_for(task, 12)
+                await asyncio.wait_for(report.wait(), 2)
+                assert c.device.ip_address == "127.0.0.1"
+                save.assert_called_once_with(c._entry, data={"ip_address": "127.0.0.1"})
+                c.async_request_refresh.assert_awaited_once()
+                assert attempts[1] - attempts[0] >= 4.9
+                assert requests == ([0, 2] if failure == "refused" else [0, 0, 2])
+                assert c.device.is_connected
+        finally:
+            await c.device.async_close()
+            if server:
+                server.close()
+                await server.wait_closed()
+            for writer in clients:
+                writer.close()
+            await asyncio.sleep(0)
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("outcome", ["mismatch", "unload", "replacement"])
+def test_powered_address_candidate_lifecycle(outcome):
+    """Deduplicate announcements, reject other IDs, and retire obsolete probes."""
+    from unittest.mock import AsyncMock, Mock
+
+    Coordinator = _load_coordinator()
+    Device = _load_api()
+
+    async def exercise():
+        c = object.__new__(Coordinator)
+        c._uses_sensor_polling = False
+        c._closed = False
+        c.last_update_success = False
+        c._sensor_status_task = c._identity_refresh_task = None
+        c._entry = types.SimpleNamespace(data={"ip_address": "192.0.2.1"})
+        c.device = Device("192.0.2.1")
+        c.device.restore_from_cache("relay", "h38t1p", "00", ["1"])
+        save = Mock()
+        c.hass = types.SimpleNamespace(
+            async_create_background_task=lambda coro, name: asyncio.create_task(coro),
+            config_entries=types.SimpleNamespace(async_update_entry=save),
+        )
+        c.async_request_refresh = AsyncMock()
+        entered = asyncio.Event()
+        release = asyncio.Event()
+        probes = []
+
+        async def identity(device, cmd, payload):
+            probes.append(device.ip_address)
+            entered.set()
+            await release.wait()
+            return {"did": "other" if outcome == "mismatch" else "relay", "pid": "h38t1p"}
+
+        with patch.object(Device, "_send_receive", identity):
+            await c.async_handle_discovered_address("192.0.2.2")
+            first = c._address_task
+            await asyncio.wait_for(entered.wait(), 1)
+            for _ in range(10):
+                await c.async_handle_discovered_address("192.0.2.2")
+            assert c._address_task is first
+            assert probes == ["192.0.2.2"]
+            assert c.device.ip_address == "192.0.2.1"
+            assert not c.device._connection_lock or not c.device._connection_lock.locked()
+            if outcome == "unload":
+                await c.async_close()
+                assert first.cancelled()
+            elif outcome == "replacement":
+                # Let the replacement run without the first candidate's
+                # cooldown, whose timing is covered by the real TCP test.
+                await c.async_handle_discovered_address("192.0.2.3")
+                assert first.cancelled()
+                c.device._next_probe_at = 0
+                release.set()
+                await asyncio.wait_for(c._address_task, 1)
+                assert probes == ["192.0.2.2", "192.0.2.3"]
+                assert c.device.ip_address == "192.0.2.3"
+                save.assert_called_once_with(c._entry, data={"ip_address": "192.0.2.3"})
+                c.async_request_refresh.assert_awaited_once()
+            else:
+                release.set()
+                await asyncio.wait_for(first, 1)
+            if outcome != "replacement":
+                assert c.device.ip_address == "192.0.2.1"
+                save.assert_not_called()
+                c.async_request_refresh.assert_not_awaited()
+            assert not c.device._probing_address
+        await c.device.async_close()
+
+    asyncio.run(exercise())
+
+
+def test_powered_address_probe_deadline_cancels_without_saving():
+    """A candidate that never answers cannot leave an endless retry task."""
+    from unittest.mock import AsyncMock, Mock
+
+    Coordinator = _load_coordinator()
+
+    async def exercise():
+        c = object.__new__(Coordinator)
+        c._closed = False
+        save = Mock()
+        c.hass = types.SimpleNamespace(config_entries=types.SimpleNamespace(async_update_entry=save))
+        c._entry = types.SimpleNamespace(data={"ip_address": "192.0.2.1"})
+        cancelled = asyncio.Event()
+
+        async def never_ready(*args, **kwargs):
+            assert kwargs == {"retry_transport": True}
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cancelled.set()
+
+        c.device = types.SimpleNamespace(async_update_ip_address=never_ready)
+        c.async_request_refresh = AsyncMock()
+        real_timeout = asyncio.timeout
+        durations = []
+
+        def deadline(seconds):
+            durations.append(seconds)
+            return real_timeout(0.01)
+
+        with patch("cozylife_local.coordinator.asyncio", types.SimpleNamespace(timeout=deadline)):
+            await c._async_verify_powered_address("192.0.2.2")
+        assert durations == [120]
+        assert cancelled.is_set()
+        save.assert_not_called()
+        c.async_request_refresh.assert_not_awaited()
+
+    asyncio.run(exercise())

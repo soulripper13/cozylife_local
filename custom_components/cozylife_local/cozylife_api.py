@@ -121,11 +121,13 @@ class CozyLifeDevice:
         self._message_listener = listener
 
     async def async_update_ip_address(
-        self, ip_address: str, *, retry_sleeping: bool = False
+        self, ip_address: str, *, retry_sleeping: bool = False,
+        retry_transport: bool = False
     ) -> bool:
         """Verify changed addresses independently of the active transport."""
         if ip_address == self._ip_address or self._probing_address:
             return False
+        retry_transport = retry_transport or retry_sleeping
         generation = self._connection_generation
         identity = self._device_id, self._pid
         if self._device_id:
@@ -135,7 +137,7 @@ class CozyLifeDevice:
                 while True:
                     delay = self._next_probe_at - time.monotonic()
                     if delay > 0:
-                        if not retry_sleeping:
+                        if not retry_transport:
                             return False
                         await asyncio.sleep(delay)
                     if generation != self._connection_generation:
@@ -150,7 +152,7 @@ class CozyLifeDevice:
                         self._next_probe_at = time.monotonic() + retry_delay
                         await candidate.async_close()
                     retry_delay = min(10.0, retry_delay * 2)
-                    if info is not None or not retry_sleeping:
+                    if info is not None or not retry_transport:
                         break
                 if (
                     not isinstance(info, dict)
