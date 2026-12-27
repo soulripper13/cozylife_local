@@ -18,6 +18,7 @@ from .const import (
     PLUG_POWER_ON_STATE,
     PLUG_TIMER_STATUS,
     PLUG_VOLTAGE,
+    SENSOR_BATTERY,
     SENSOR_HUMIDITY,
     SENSOR_TEMPERATURE,
     SLEEPING_SENSOR_ID_PREFIX,
@@ -121,7 +122,7 @@ class CozyLifeCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._sensor_status_task: asyncio.Task[None] | None = None
         self._identity_refresh_task: asyncio.Task[None] | None = None
         self._powered_followup_task: asyncio.Task[None] | None = None
-        self._switch_followup_sent = False
+        self._powered_followup_sent = False
         self._next_powered_udp_retry_at = 0.0
         self._closed = False
         self._powered_report_count = 0
@@ -441,20 +442,40 @@ class CozyLifeCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if enabled:
                 if not hasattr(self, "_measurement_filter"):
                     self._measurement_filter = MeasurementFilter()
-                received_state = self._measurement_filter.filter(
-                    frame.get("sn"), received_state,
-                    {SENSOR_TEMPERATURE: options.get("temperature_radius", 2.0) * 10,
-                     SENSOR_HUMIDITY: options.get("humidity_radius", 10.0)},
-                )
+                measurements = {
+                    key: value for key, value in received_state.items()
+                    if key in ENVIRONMENT_SENSOR_MEASUREMENTS
+                }
+                if measurements:
+                    measurements = self._measurement_filter.filter(
+                        frame.get("sn"), measurements,
+                        {SENSOR_TEMPERATURE: options.get("temperature_radius", 2.0) * 10,
+                         SENSOR_HUMIDITY: options.get("humidity_radius", 10.0)},
+                    )
+                received_state = {
+                    key: value for key, value in received_state.items()
+                    if key not in ENVIRONMENT_SENSOR_MEASUREMENTS
+                }
+                received_state.update(measurements)
+        if self._uses_sensor_polling and SENSOR_BATTERY in received_state:
+            battery = received_state[SENSOR_BATTERY]
+            if type(battery) not in (int, float) or not 0 <= battery <= 1000:
+                received_state.pop(SENSOR_BATTERY)
         if self._uses_sensor_polling and not self._has_valid_environment_measurements(
             received_state
         ):
+            auxiliary = {}
+            battery = received_state.get(SENSOR_BATTERY)
+            if type(battery) in (int, float) and 0 <= battery <= 1000:
+                auxiliary[SENSOR_BATTERY] = battery
             if (
                 getattr(getattr(self, "device", None), "pid", None) == "JTFMlo"
                 and received_state.get("6") in (0, 1, "0", "1")
             ):
-                # This environmental profile also exposes a separate motion report.
-                self.async_set_updated_data({**(self.data or {}), "6": received_state["6"]})
+                auxiliary["6"] = received_state["6"]
+            if auxiliary:
+                self._environment_report_dpids = frozenset(auxiliary)
+                self.async_set_updated_data({**(self.data or {}), **auxiliary})
                 return
             measurement_diagnostics = {
                 dpid: {
@@ -475,7 +496,35 @@ class CozyLifeCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         # Device state reports can be partial.  The APK delivers them to the
         # device listener as updates, rather than discarding the prior state.
+        if self._uses_sensor_polling:
+            self._environment_report_dpids = frozenset(received_state)
         state_data = {**(self.data or {}), **received_state}
+        if getattr(getattr(self, "classification", None), "is_light", False):
+            profile = LightProfile(self.device)
+            if state_data.get("2") in (0, "0", None):
+                # A partial HS report supersedes remembered white.
+                if (
+                    profile.static_sentinels
+                    and "3" not in received_state
+                    and all(
+                        type(state_data.get(key)) in (int, float)
+                        and 0 <= state_data[key] <= maximum
+                        for key, maximum in (("5", 360), ("6", 1000))
+                    )
+                    and any(
+                        type(received_state.get(key)) in (int, float)
+                        and 0 <= received_state[key] <= maximum
+                        for key, maximum in (("5", 360), ("6", 1000))
+                    )
+                ):
+                    state_data["3"] = 65535
+                # Conventional and v3sjfa white handlers invalidate HS.
+                if (
+                    profile.white_sentinels
+                    and type(received_state.get("3")) in (int, float)
+                    and 0 <= received_state["3"] <= 1000
+                ):
+                    state_data.update({"5": 65535, "6": 65535})
         cached_color = state_data.get("16")
         # A standalone white update must supersede an older packed white value.
         # Keep the existing v3sjfa handling for cached packed HS as well.
@@ -553,13 +602,12 @@ class CozyLifeCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if not missing_dpids and not optional:
             return
 
-        # A plug can deliver one read as several state frames. The first
+        # A device can deliver one read as several state frames. The first
         # releases the waiter, so the task alone cannot guard late fragments.
         # Keep merging every frame, but only query once per properties poll.
-        if not classification.is_light:
-            if getattr(self, "_switch_followup_sent", False):
-                return
-            self._switch_followup_sent = True
+        if getattr(self, "_powered_followup_sent", False):
+            return
+        self._powered_followup_sent = True
 
         self._powered_followup_task = self.hass.async_create_background_task(
             self._async_read_missing_powered_state(missing_dpids, optional),
@@ -663,7 +711,7 @@ class CozyLifeCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if not hasattr(self, "_powered_state_evidence_at"):
             self._powered_state_evidence_at = time.monotonic()
         # Arm before sending because the reader can run during the write.
-        self._switch_followup_sent = False
+        self._powered_followup_sent = False
         reports_before_request = self._powered_report_count
         if not await self.device.async_request_properties(
             timeout=POWERED_DEVICE_AVAILABILITY_TIMEOUT_SECONDS

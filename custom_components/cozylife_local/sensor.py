@@ -5,6 +5,7 @@ from typing import Optional
 from homeassistant.components.sensor import (
     SensorDeviceClass,
     SensorEntity,
+    RestoreSensor,
     SensorStateClass,
 )
 from homeassistant.config_entries import ConfigEntry
@@ -22,7 +23,6 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity import DeviceInfo
-from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import (
@@ -322,8 +322,7 @@ class CozyLifeIPAddressSensor(CoordinatorEntity[CozyLifeCoordinator], SensorEnti
 
 class CozyLifeSensorBase(
     CoordinatorEntity[CozyLifeCoordinator],
-    SensorEntity,
-    RestoreEntity,
+    RestoreSensor,
 ):
     """Base class for CozyLife sensors."""
 
@@ -340,6 +339,14 @@ class CozyLifeSensorBase(
 
     @callback
     def _handle_coordinator_update(self) -> None:
+        reported = getattr(self.coordinator, "_environment_report_dpids", None)
+        dpid = {
+            "temperature": SENSOR_TEMPERATURE,
+            "humidity": SENSOR_HUMIDITY,
+            "battery": SENSOR_BATTERY,
+        }[self._sensor_type]
+        if reported is not None and dpid not in reported:
+            return
         if (
             (value := self._native_value_from_data()) is not None
             and self._is_valid_native_value(value)
@@ -351,19 +358,49 @@ class CozyLifeSensorBase(
         """Restore the last recorded value while sleeping sensors are offline."""
         await super().async_added_to_hass()
 
+        native = await self.async_get_last_sensor_data()
+        if native is not None:
+            value = self._restore_value(
+                native.native_value, native.native_unit_of_measurement
+            )
+            if value is not None:
+                self._last_valid_native_value = value
+                return
+
+        # Older installations saved only the displayed RestoreEntity state.
+        # Its unit can differ from our native Celsius representation.
         last_state = await self.async_get_last_state()
         if last_state is None or last_state.state in {
             STATE_UNAVAILABLE,
             STATE_UNKNOWN,
         }:
             return
+        value = self._restore_value(
+            last_state.state, last_state.attributes.get("unit_of_measurement")
+        )
+        if value is not None:
+            self._last_valid_native_value = value
 
+    def _restore_value(self, raw: object, unit: str | None) -> float | None:
+        """Validate restored units before using a value as native telemetry."""
+        if isinstance(raw, bool):
+            return None
         try:
-            restored_value = float(last_state.state)
-        except (TypeError, ValueError):
-            return
-        if self._is_valid_native_value(restored_value):
-            self._last_valid_native_value = restored_value
+            value = float(raw)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        if not isfinite(value):
+            return None
+        if self._sensor_type == "temperature":
+            if unit == UnitOfTemperature.FAHRENHEIT:
+                value = (value - 32) * 5 / 9
+            elif unit == UnitOfTemperature.KELVIN:
+                value -= 273.15
+            elif unit != UnitOfTemperature.CELSIUS:
+                return None
+        elif unit != PERCENTAGE:
+            return None
+        return value if self._is_valid_native_value(value) else None
 
     def _is_valid_native_value(self, value: float) -> bool:
         """Return whether a restored value is safe to present as a sensor state."""

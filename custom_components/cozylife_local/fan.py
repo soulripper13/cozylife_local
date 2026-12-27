@@ -48,7 +48,8 @@ class CozyLifeFan(CoordinatorEntity[CozyLifeCoordinator], FanEntity):
         super().__init__(coordinator)
         self._attr_unique_id = f"{coordinator.device.device_id}_fan"
         self._dpids = set(coordinator.device.dpid or [])
-        features = FanEntityFeature(0)
+        features = FanEntityFeature.TURN_ON | FanEntityFeature.TURN_OFF
+        self._attr_speed_count = 3 if self._speed_dpid == _THREE_SPEED_DPID else 100
         if self._speed_dpid is not None:
             features |= FanEntityFeature.SET_SPEED
         if _WIND_MODE_DPID in self._dpids:
@@ -79,71 +80,93 @@ class CozyLifeFan(CoordinatorEntity[CozyLifeCoordinator], FanEntity):
     def is_on(self) -> bool | None:
         """Return the vendor motor relay state."""
         raw = (self.coordinator.data or {}).get(_POWER_DPID)
-        if raw is None:
-            return None
-        return raw not in (0, "0", False, "stop")
+        if isinstance(raw, bool):
+            return raw
+        value = _integer_report(raw)
+        return bool(value) if value in (0, 1) else None
 
     @property
     def percentage(self) -> int | None:
         """Translate the documented fan speed DPIDs to a percentage."""
+        if self.is_on is False:
+            return 0
         dpid = self._speed_dpid
         raw = (self.coordinator.data or {}).get(dpid) if dpid else None
-        if raw is None:
-            return None
-        try:
-            value = int(raw)
-        except (TypeError, ValueError):
+        value = _integer_report(raw)
+        if value is None:
             return None
         if dpid == _THREE_SPEED_DPID:
-            return (value + 1) * 100 // 3
-        return max(0, min(100, value))
+            return (value + 1) * 100 // 3 if 0 <= value <= 2 else None
+        return value if 0 <= value <= 100 else None
 
     @property
     def preset_mode(self) -> str | None:
-        """Return the documented wind-class mode when present."""
-        raw = (self.coordinator.data or {}).get(_WIND_MODE_DPID)
-        try:
-            return _WIND_MODE_OPTIONS.get(int(raw))
-        except (TypeError, ValueError):
-            return None
+        """Normal is manual speed control, while other wind modes are presets."""
+        value = _integer_report((self.coordinator.data or {}).get(_WIND_MODE_DPID))
+        return _WIND_MODE_OPTIONS.get(value) if value != 0 else None
 
-    async def async_turn_on(self, **kwargs) -> None:
-        """Start the fan using the motor switch DPID."""
-        if await self.coordinator.device.async_set_state({_POWER_DPID: 1}):
-            self.coordinator.data[_POWER_DPID] = 1
+    async def _async_apply(self, payload: dict[str, int]) -> None:
+        """Publish optimistic state only for the fields actually written."""
+        if await self.coordinator.device.async_set_state(payload):
+            self.coordinator.data.update(payload)
             self.async_write_ha_state()
+
+    async def async_turn_on(
+        self,
+        percentage: int | None = None,
+        preset_mode: str | None = None,
+        **kwargs,
+    ) -> None:
+        """Apply the requested power, speed and wind mode in one local command."""
+        payload = {_POWER_DPID: 1}
+        if percentage is not None:
+            if type(percentage) is not int or not 0 <= percentage <= 100:
+                raise ValueError("Fan percentage must be an integer from 0 to 100")
+            if percentage == 0:
+                await self.async_turn_off()
+                return
+            dpid = self._speed_dpid
+            if dpid is None:
+                raise ValueError("This fan has no verified speed control")
+            payload[dpid] = (
+                min(2, (percentage * 3 - 1) // 100)
+                if dpid == _THREE_SPEED_DPID
+                else percentage
+            )
+            if _WIND_MODE_DPID in self._dpids and preset_mode is None:
+                payload[_WIND_MODE_DPID] = 0
+        if preset_mode is not None:
+            if _WIND_MODE_DPID not in self._dpids:
+                raise ValueError("This fan has no verified preset control")
+            payload[_WIND_MODE_DPID] = _WIND_MODE_VALUES[preset_mode]
+        await self._async_apply(payload)
 
     async def async_turn_off(self, **kwargs) -> None:
-        """Stop the fan using the motor switch DPID."""
-        if await self.coordinator.device.async_set_state({_POWER_DPID: 0}):
-            self.coordinator.data[_POWER_DPID] = 0
-            self.async_write_ha_state()
+        """Stop the fan without discarding its remembered speed."""
+        await self._async_apply({_POWER_DPID: 0})
 
     async def async_set_percentage(self, percentage: int) -> None:
-        """Set the documented speed DPID without changing unrelated modes."""
-        dpid = self._speed_dpid
-        if dpid is None:
-            return
-        if percentage == 0:
-            await self.async_turn_off()
-            return
-        value = percentage
-        if dpid == _THREE_SPEED_DPID:
-            value = min(2, max(0, (percentage * 3 - 1) // 100))
-        if await self.coordinator.device.async_set_state({dpid: value}):
-            self.coordinator.data[dpid] = value
-            if not self.is_on:
-                self.coordinator.data[_POWER_DPID] = 1
-            self.async_write_ha_state()
+        """Write both power and speed instead of assuming speed powers on."""
+        await self.async_turn_on(percentage=percentage)
 
     async def async_set_preset_mode(self, preset_mode: str) -> None:
-        """Set the APK/vendor wind-class mode."""
-        value = _WIND_MODE_VALUES[preset_mode]
-        if await self.coordinator.device.async_set_state({_WIND_MODE_DPID: value}):
-            self.coordinator.data[_WIND_MODE_DPID] = value
-            self.async_write_ha_state()
+        """Apply a documented wind mode with an explicit power-on command."""
+        await self.async_turn_on(preset_mode=preset_mode)
 
     @callback
     def _handle_coordinator_update(self) -> None:
         """Write a new Home Assistant state when a full property frame arrives."""
         self.async_write_ha_state()
+
+
+def _integer_report(raw: object) -> int | None:
+    """Accept exact numeric reports without coercing invalid enums or infinities."""
+    if isinstance(raw, bool):
+        return None
+    try:
+        value = int(raw)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if isinstance(raw, float) and raw != value:
+        return None
+    return value

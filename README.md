@@ -43,7 +43,7 @@ We are still looking for reports to expand coverage for:
 *   Single gang wall switches & smart plugs
 *   High-power/power-monitoring smart plugs and outlets
 *   RGB & Tunable White lights (bulbs, ceiling fixtures, and LED strips)
-*   Battery-powered smart sensors (temperature, humidity, motion, door/window, smoke)
+*   Battery-powered smart sensors (temperature, humidity, motion, door/window, water leak)
 
 > [!NOTE]
 > If you have an unsupported device model or experience issues, follow the [Setup & Troubleshooting Guide](docs/SETUP_GUIDE.md#6-safe-diagnostics-and-device-reports). Debug output is deliberately safe to share: do not post your local IP address or device ID.
@@ -167,11 +167,13 @@ The two APK-panel-verified AI-lamp profiles use this same local light entity.
 
 ### Fans
 
-Supported Wi-Fi motor profiles create one native Home Assistant fan entity.
+Verified Wi-Fi tower-fan profiles create one native Home Assistant fan entity. Other motor products, including curtains, are not exposed as fans. Existing entries for an unsupported motor are retained, but their old fan controls are no longer loaded.
 
 *   **Power** (`DPID 1`)
 *   **Speed** using percentage (`DPID 4`) or three levels (`DPID 9`). Gear-only DPID 16 has no verified scale.
 *   **Wind Mode** (`DPID 11`) when reported, including Normal, Natural, Sleep, Forest, Maternal and infant, and AI smart
+
+Turn-on actions apply any requested percentage and wind mode. Setting a speed sends an explicit power-on command; percentage zero turns the fan off. Normal is manual speed control and is reported without an active preset.
 
 ### Sensors and Safety Devices
 
@@ -180,6 +182,8 @@ Supported Wi-Fi sensor profiles expose only their documented local DPIDs:
 *   **Temperature**, **Humidity**, and **Battery** (`DPID 8`, `4`, and `9`)
 *   **Contact** (`DPID 7`), **Motion** (`DPID 6`), and **Moisture / Water Leak** (`DPID 10`) binary sensors where supported by the profile
 *   Wi-Fi multi-sensors combine the relevant temperature, humidity, battery, contact, and motion entities
+
+Battery-only reports update the battery entity without generating temperature or humidity samples. Restored sensor values retain their native units. Older saved temperature states in Fahrenheit or Kelvin are converted to Celsius before use; values with unknown units are left unrestored until a valid report arrives.
 
 ### Energy Storage and Gateways
 

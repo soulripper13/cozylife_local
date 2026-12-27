@@ -1232,3 +1232,97 @@ def test_powered_address_probe_deadline_cancels_without_saving():
         c.async_request_refresh.assert_not_awaited()
 
     asyncio.run(exercise())
+
+
+def test_light_fragmented_tcp_replies_keep_all_fields_without_a_query_chain():
+    """Exercise the reader, coordinator and read fallback on one real socket."""
+    Coordinator = _load_coordinator()
+    from cozylife_local.cozylife_api import CozyLifeDevice
+    from cozylife_local.discovery import classify_device, get_model_info
+
+    async def exercise():
+        commands = []
+        writers = []
+        tasks = []
+        complete = asyncio.Event()
+        model = get_model_info("d50v0i")
+        values = {
+            "1": 1, "2": 0, "3": 65535, "4": 500, "5": 120, "6": 1000,
+            "7": "00007803e8ffff", "8": 500, "10": 5, "11": 0, "13": 0,
+            "15": 0, "44": 1,
+        }
+
+        async def peer(reader, writer):
+            writers.append(writer)
+            try:
+                while raw := await reader.readline():
+                    request = json.loads(raw)
+                    attributes = request["msg"]["attr"]
+                    commands.append(attributes)
+                    if len(commands) > 10:
+                        return
+                    fields = ["1", "4"] if attributes == [0] else [str(key) for key in attributes]
+                    for key in fields:
+                        frame = {"cmd": 2, "res": 0, "sn": request["sn"],
+                                 "msg": {"data": {key: values[key]}}}
+                        writer.write((json.dumps(frame) + "\r\n").encode())
+                        await writer.drain()
+                        # A later field arrives after the first has released
+                        # the waiter. No sensor or physical device is involved.
+                        await asyncio.sleep(0.005)
+            finally:
+                writer.close()
+                await writer.wait_closed()
+
+        server = await asyncio.start_server(peer, "127.0.0.1", 0)
+        device = CozyLifeDevice("127.0.0.1")
+        device.restore_from_cache("light", model.product_id, model.type_code, list(model.dpids))
+        c = object.__new__(Coordinator)
+        c.device = device
+        c.classification = classify_device(model.product_id, model.type_code, model.dpids)
+        c._uses_sensor_polling = False
+        c._powered_report_count = 0
+        c._closed = False
+        c.data = {}
+        c.last_update_success = True
+        from cozylife_local.light_profiles import LightProfile
+        required = LightProfile(device).fields | {"1", "4", "13"}
+
+        def schedule(coro, name):
+            task = asyncio.create_task(coro)
+            tasks.append(task)
+            return task
+
+        c.hass = types.SimpleNamespace(async_create_background_task=schedule)
+
+        async def receive(frame):
+            await c._async_handle_device_message(frame)
+            if required <= c.data.keys():
+                complete.set()
+
+        device.set_message_listener(receive)
+        try:
+            with patch("cozylife_local.cozylife_api.COZYLIFE_PORT",
+                       server.sockets[0].getsockname()[1]):
+                await c._async_get_local_state()
+                await asyncio.wait_for(complete.wait(), 3)
+                await asyncio.wait_for(asyncio.gather(*tasks), 3)
+                assert len(tasks) == 1
+                assert 3 <= len(commands) <= 4
+                assert commands[0] == [0] and commands[1] == [13]
+                assert all(c.data[key] == values[key] for key in required)
+                assert len(writers) == 1
+                assert device.is_connected
+        finally:
+            c._closed = True
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            await device.async_close()
+            server.close()
+            await server.wait_closed()
+            for writer in writers:
+                writer.close()
+            await asyncio.sleep(0)
+
+    asyncio.run(exercise())

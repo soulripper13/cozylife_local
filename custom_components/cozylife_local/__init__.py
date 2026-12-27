@@ -249,6 +249,17 @@ async def _async_setup_device_entry(hass, entry, device, discovery) -> bool:
 
     # Create a coordinator for this device
     coordinator = CozyLifeCoordinator(hass, device, entry)
+    if (
+        getattr(getattr(coordinator, "classification", None), "is_known_motor", False)
+        and not coordinator.classification.is_fan
+    ):
+        # Keep saved entries and registry IDs available for a future verified
+        # motor implementation, without continuing the incorrect fan controls.
+        _LOGGER.warning(
+            "CozyLife motor PID %s has no verified fan controls; "
+            "the saved entry is retained without a fan entity",
+            device.pid,
+        )
     hass.data[DOMAIN][entry.entry_id] = coordinator
     if discovery is not None or coordinator.is_sensor:
         # Initialize before registration can route a cached announcement.

@@ -6,7 +6,11 @@ the APK marks it as Wi-Fi (`net: "02"`) and there is evidence for the DPID
 meaning and a safe Home Assistant entity mapping.
 
 New discovery entries require the Wi-Fi marker. Existing entries retain the
-legacy classifier for compatibility with older or incomplete catalogue data.
+legacy classifier for compatibility with older or incomplete catalogue data. Motor
+category alone does not establish fan support. Only the verified Wi-Fi fan PIDs
+`Sbvq82`, `tG3wzK`, `blEGaW`, and `tJzvPV` create a fan. The legacy
+`t2mpd2` curtain profile keeps its saved entry and registry IDs, but no longer
+loads fan controls. A setup warning identifies the unsupported motor profile.
 
 For the retained door-contact panel, DPID 7 reports open/closed and
 DPID 9 reports charge in tenths of a percent. These contact profiles
@@ -50,6 +54,32 @@ and the panel's DPID read and write behavior for the proposed entities.
   201--203 DPID controls are not mapped in the APK resources or CozyLife's
   published DPID documentation yet. Once recovered from their panel source,
   the integration will add only entities that match verified local behavior.
+
+## Partial reports and native sensor state
+
+The APK's temperature/humidity panel `2023120210160168` reads DPIDs 4, 8,
+and 9 independently. A battery-only report updates charge without advancing
+temperature or humidity report timestamps. The optional measurement filter
+continues to require nonduplicate sequence IDs for measurements; independent
+battery reports do not consume a measurement sequence ID.
+
+Home Assistant stores sensor values through `RestoreSensor`. Native values
+take precedence over the older saved display state. Legacy Fahrenheit and
+Kelvin temperatures are converted to Celsius, and restoration preserves the
+existing entity IDs.
+
+Supplementary powered-device reads are bounded to one task per properties
+refresh for both lights and plugs. The task keeps light countdown separate
+from optional settings, with the existing grouped-read fallback and rotation.
+Late fragments continue to merge without starting another task.
+
+Conventional static light profiles with retained panel handlers send 65535
+for inactive colour/white channels. The handlers in `2020101401110009`
+(`onGetHSL`) and related conventional panels define this envelope.
+On `v3sjfa` variants exposing DPID 3, the DreamColor white handler also
+invalidates hue and saturation; its packed-colour command remains DPID 16
+plus mode 0. Unknown profiles and
+other packed-colour implementations retain their existing command format.
 
 ## Product-audit boundary
 
