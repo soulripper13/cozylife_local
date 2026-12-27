@@ -98,7 +98,7 @@ Once your device is connected to Wi-Fi, add CozyLife Local to Home Assistant:
 Settings ➔ Devices & Services ➔ + Add Integration ➔ CozyLife Local
 ```
 
-Choose **Enable local network discovery** and click **Submit**. The integration creates one persistent discovery controller with no fields. It sends the APK-style UDP/6095 discovery frame at startup and then every 10 seconds, using Home Assistant's enabled IPv4 broadcast networks. Discovery retries after local network or UDP socket errors. A newly announced supported Wi-Fi device appears in Home Assistant's normal discovered-device card; click **Add** to create its entry from the captured DID, PID, and IP plus the APK model catalogue DPID profile. Adding does not require a synchronous TCP inventory reply.
+Choose **Enable local network discovery** and click **Submit**. The integration creates one persistent discovery controller with no fields. It sends the APK-style UDP/6095 discovery frame at startup and then every 10 seconds, using both limited and subnet-directed broadcasts for Home Assistant's enabled IPv4 networks, including the default adapter. Subnet targets come from the configured address and netmask. Discovery retries after local network or UDP socket errors. A newly announced supported Wi-Fi device appears in Home Assistant's normal discovered-device card; click **Add** to create its entry from the captured DID, PID, and IP plus the APK model catalogue DPID profile. Adding does not require a synchronous TCP inventory reply.
 
 For a supported sleeping temperature/humidity sensor, the same saved announcement creates the entry and then begins 250 ms known-address status probing. This is a local connection-attempt cadence, not a claimed device wake or reporting schedule.
 
@@ -202,6 +202,7 @@ If you have completed setup but your devices keep dropping off or showing as `Un
 
 *   **AP Isolation (Client Isolation)**: Some routers have a security feature called "Access Point Isolation" or "Wireless Client Isolation" enabled. This prevents Wi-Fi devices from talking directly to each other or to your Home Assistant server. **Ensure this setting is DISABLED** in your router's wireless options.
 *   **UDP Discovery Broadcasts**: CozyLife discovery sends UDP broadcasts to port `6095`. After the one-time discovery controller is added, it keeps one shared local listener active and presents an announced, unconfigured device for confirmation. If discovery does not find a device, confirm that broadcasts can cross the relevant LAN segment; a device that never answers local discovery cannot be identified automatically.
+*   **Home Assistant Container**: On Linux, use host networking (`network_mode: host` in Compose or `--network=host`), as shown in the [official installation guide](https://www.home-assistant.io/installation/linux/#install-home-assistant-container). A bridge/NAT container can reach a saved TCP address while LAN discovery broadcasts never reach the devices or return to the container. Adding subnet broadcast targets cannot cross that routing boundary.
 *   **TCP Port 5555**: Local device status and control use TCP port `5555`. Ensure that no internal firewall or parent-router rule blocks traffic between Home Assistant and the device IP range.
 *   **IP Ping Test**: A successful ping can confirm basic reachability, but a failed ping does not prove a CozyLife device is offline: devices may ignore ICMP and battery sensors can sleep between reports.
 
@@ -215,6 +216,10 @@ Open **Settings → Devices & services → CozyLife Local**, use its three-dot m
 The integration summarizes protocol shape and DPID names only. It intentionally omits local IP addresses, device IDs, and raw state values from its debug output. You may also use Home Assistant's normal logger configuration if required, but do not publish private network details.
 
 Debug transport messages include opaque device and address labels so requests, replies, and connection failures can be distinguished across devices. The labels do not contain IP addresses or device IDs, and change when Home Assistant restarts. A changed target address changes its address label while a known device retains its device label within that session. Discovery also logs periodic network-target and receive counters, including rejected source-address mismatches. A queued powered-device query is logged separately from an actual incoming state report.
+
+Downloaded integration diagnostics include the same opaque transport labels and a `discovery.target_on_enabled_ipv4_network` field. A value of `false` means the configured target is outside the enabled local IPv4 networks; `null` means the integration has no network snapshot to make that comparison. This helps distinguish a routed or container network from a device on the same LAN without publishing addresses.
+
+The CozyLife app can send local and cloud requests in parallel. App control alone does not establish that Home Assistant can connect to the device's local TCP/5555 service. A `ConnectionRefusedError` occurs before any CozyLife command is sent: the configured target's port is closed or the connection is actively rejected. Check the visible device IP against the current router lease and check local reachability from Home Assistant.
 
 ### Step 2: Locate the Handshake Log
 Go to `Settings ➔ System ➔ Logs` and search for `cozylife_local`. Useful lines include local transport success or failure, discovery routing, and received DPID names:
