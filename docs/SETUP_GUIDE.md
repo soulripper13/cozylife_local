@@ -117,6 +117,8 @@ Assign the device a static IP or DHCP reservation ([Step 2.2](#step-22-assigning
 
 After setup, the integration exposes the configured local IP address as a diagnostic sensor on the Home Assistant device page. Use that visible IP when checking DHCP reservations, router firewall rules, or direct port `5555` connectivity.
 
+If that saved address no longer matches the device's current router lease and automatic discovery cannot cross the network boundary, use **Add a device by IP address → Auto-detect** with the current address. The device must accept local TCP/5555. After verifying the same device ID, Home Assistant updates and reloads the existing entry rather than creating a second one. The flow may report that the device is already configured after applying the address update. Existing entity IDs and history are retained; do not delete the original entry.
+
 ---
 
 ## 4. Device-Specific Guides & Behaviors
@@ -202,6 +204,7 @@ If you have completed setup but your devices keep dropping off or showing as `Un
 
 *   **AP Isolation (Client Isolation)**: Some routers have a security feature called "Access Point Isolation" or "Wireless Client Isolation" enabled. This prevents Wi-Fi devices from talking directly to each other or to your Home Assistant server. **Ensure this setting is DISABLED** in your router's wireless options.
 *   **UDP Discovery Broadcasts**: CozyLife discovery sends UDP broadcasts to port `6095`. After the one-time discovery controller is added, it keeps one shared local listener active and presents an announced, unconfigured device for confirmation. If discovery does not find a device, confirm that broadcasts can cross the relevant LAN segment; a device that never answers local discovery cannot be identified automatically.
+*   **Home Assistant OS in a VM**: Check the VM's virtual network adapter, not Home Assistant OS's internal Docker container. For broadcast discovery, the guest needs a bridged connection to the device LAN, as described in the [official VM installation guide](https://www.home-assistant.io/installation/linux/#configure-network). A guest behind hypervisor NAT or a different routed VLAN may reach saved TCP addresses without receiving LAN discovery announcements. Also check Home Assistant's enabled network adapter selection and IPv4 netmask.
 *   **Home Assistant Container**: On Linux, use host networking (`network_mode: host` in Compose or `--network=host`), as shown in the [official installation guide](https://www.home-assistant.io/installation/linux/#install-home-assistant-container). A bridge/NAT container can reach a saved TCP address while LAN discovery broadcasts never reach the devices or return to the container. Adding subnet broadcast targets cannot cross that routing boundary.
 *   **TCP Port 5555**: Local device status and control use TCP port `5555`. Ensure that no internal firewall or parent-router rule blocks traffic between Home Assistant and the device IP range.
 *   **IP Ping Test**: A successful ping can confirm basic reachability, but a failed ping does not prove a CozyLife device is offline: devices may ignore ICMP and battery sensors can sleep between reports.
