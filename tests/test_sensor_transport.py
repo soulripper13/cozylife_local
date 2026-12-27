@@ -2673,7 +2673,7 @@ def test_powered_refresh_uses_the_apk_listener_path() -> None:
         coordinator.hass = object()
         requests = 0
 
-        async def async_request_properties(*, timeout: float | None = None) -> bool:
+        async def async_request_properties(*, timeout: float | None = None, request_status: bool = False) -> bool:
             nonlocal requests
             assert timeout == 1.0
             requests += 1
@@ -2710,7 +2710,7 @@ def test_powered_refresh_marks_unavailable_only_when_its_local_request_fails() -
         coordinator.hass = object()
         requested = 0
 
-        async def async_request_properties(*, timeout: float | None = None) -> bool:
+        async def async_request_properties(*, timeout: float | None = None, request_status: bool = False) -> bool:
             nonlocal requested
             assert timeout == 1.0
             requested += 1

@@ -714,7 +714,12 @@ class CozyLifeCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._powered_followup_sent = False
         reports_before_request = self._powered_report_count
         if not await self.device.async_request_properties(
-            timeout=POWERED_DEVICE_AVAILABILITY_TIMEOUT_SECONDS
+            timeout=POWERED_DEVICE_AVAILABILITY_TIMEOUT_SECONDS,
+            request_status=(
+                not getattr(self, "last_update_success", True)
+                or time.monotonic() - self._powered_state_evidence_at
+                >= POWERED_DEVICE_AVAILABILITY_INTERVAL.total_seconds() * 2
+            ),
         ):
             # A report can arrive on a replacement socket while the older
             # request is still failing. Keep the newer availability evidence.
