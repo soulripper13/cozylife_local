@@ -69,3 +69,6 @@ DEFAULT_MAX_KELVIN = 6500
 LIGHT_KELVIN_RANGES = {
     "rju4K7": (2700, 6500),
 }
+
+# Safe transport evidence retained while a config entry is waiting for setup retry.
+DATA_SETUP_FAILURES = "setup_failures"

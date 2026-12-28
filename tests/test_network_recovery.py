@@ -239,6 +239,7 @@ def test_old_write_failure_cannot_disconnect_recovered_session(operation):
         await asyncio.wait_for(task, 1)
         assert device._writer is replacement
         assert not replacement.closed
+        assert device.last_transport_error is None
         assert not waiter.done()
         await device.async_close()
 

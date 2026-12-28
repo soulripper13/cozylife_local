@@ -1,5 +1,6 @@
 """The CozyLife (New) integration."""
 import logging
+import time
 
 from homeassistant import config_entries
 from homeassistant.config_entries import ConfigEntry
@@ -14,6 +15,7 @@ from .background_discovery import (
 )
 from .const import (
     DISCOVERY_CONTROLLER_ENTRY_TYPE,
+    DATA_SETUP_FAILURES,
     DOMAIN,
     PLATFORMS,
     SLEEPING_SENSOR_ID_PREFIX,
@@ -179,9 +181,19 @@ async def _async_load_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         device = CozyLifeDevice(entry.data["ip_address"])
         loaded = await _async_setup_device_entry(hass, entry, device, discovery)
         if loaded:
+            hass.data[DOMAIN].get(DATA_SETUP_FAILURES, {}).pop(entry.entry_id, None)
             _register_legacy_options_listener(entry)
         return loaded
-    except BaseException:
+    except BaseException as err:
+        if isinstance(err, Exception):
+            snapshot = device.get_transport_diagnostics() if device is not None else None
+            if snapshot is not None:
+                snapshot["connected"] = False
+            hass.data[DOMAIN].setdefault(DATA_SETUP_FAILURES, {})[entry.entry_id] = {
+                "failed_at": time.time(),
+                "error_type": type(err).__name__,
+                "transport": snapshot,
+            }
         coordinator = hass.data[DOMAIN].pop(entry.entry_id, None)
         if discovery is not None and device is not None:
             if device.device_id:
@@ -266,6 +278,9 @@ async def _async_setup_device_entry(hass, entry, device, discovery) -> bool:
         # Publishing an empty update would mark the device healthy.
         coordinator.data = {}
         coordinator.last_update_success = False
+    if discovery is not None and not coordinator.is_sensor:
+        # Establish ownership before cached UDP callbacks can run eagerly.
+        await coordinator.async_start_discovery()
     if discovery is not None and device.device_id:
         discovery.register_device(
             device.device_id,
@@ -281,15 +296,13 @@ async def _async_setup_device_entry(hass, entry, device, discovery) -> bool:
                 ip_address,
                 coordinator.async_handle_discovered_address,
             )
-    hass.async_create_task(coordinator.async_start_discovery())
-
     if discovery is None and not coordinator.is_sensor:
         # Preserve a usable manual path if Home Assistant could not create the
         # UDP listener at all.
         await coordinator.async_config_entry_first_refresh()
-    elif entry.data.get("manual") and not coordinator.is_sensor:
-        # Manually added devices may live outside the UDP broadcast subnet.
-        hass.async_create_task(coordinator.async_request_refresh())
+    elif coordinator.is_sensor:
+        # This only starts an owned background task; no TCP wait blocks setup.
+        await coordinator.async_start_discovery()
 
     hass.data[DOMAIN][entry.entry_id] = coordinator
     _async_remove_obsolete_schedule_entities(hass, entry)
@@ -319,3 +332,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         _remove_debug_entry(hass, entry.entry_id)
         await _async_release_discovery(hass, entry.entry_id)
     return unload_ok
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Discard safe setup evidence when its config entry is removed."""
+    hass.data.get(DOMAIN, {}).get(DATA_SETUP_FAILURES, {}).pop(entry.entry_id, None)
