@@ -119,6 +119,7 @@ class CozyLifeCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             config_entry=entry,
         )
         self.device = device
+        self._initial_refresh_task: asyncio.Task[None] | None = None
         self._sensor_status_task: asyncio.Task[None] | None = None
         self._identity_refresh_task: asyncio.Task[None] | None = None
         self._powered_followup_task: asyncio.Task[None] | None = None
@@ -145,7 +146,7 @@ class CozyLifeCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._entry = entry
 
     async def async_start_discovery(self) -> None:
-        """Start serialized sensor requests independently of shared UDP discovery.
+        """Start owned sensor probing or an initial powered-device refresh.
 
         The APK daemon broadcasts command 0 every ten seconds to keep its own
         address cache current. The configured HA entry also keeps the APK's
@@ -154,6 +155,20 @@ class CozyLifeCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         not be treated as the sole opportunity to read it.
         """
         if getattr(self, "_closed", False):
+            return
+        if not self._uses_sensor_polling:
+            # A restored powered entry needs an initial read even if no UDP
+            # reply or entity listener has arrived yet. Keep it owned and
+            # outside HA startup's foreground task wait.
+            if self._initial_refresh_task is None:
+                self._next_powered_udp_retry_at = (
+                    time.monotonic()
+                    + POWERED_DEVICE_AVAILABILITY_INTERVAL.total_seconds()
+                )
+                self._initial_refresh_task = self.hass.async_create_background_task(
+                    self.async_request_refresh(),
+                    "cozylife powered initial refresh",
+                )
             return
         if self._uses_sensor_polling:
             # Entry setup owns UDP. TCP recovery also works without a listener.
@@ -262,6 +277,11 @@ class CozyLifeCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # additional immediate attempt. The entry's independent status
             # task remains responsible for retrying between announcements.
             await self.device.async_send_status()
+            return
+        initial = getattr(self, "_initial_refresh_task", None)
+        if not moved and initial is not None and not initial.done():
+            # Setup already owns a read for this same address. A cached UDP
+            # callback must not create a second startup request beside it.
             return
         # A fresh announcement can signal recovery even at the same address.
         # Leave healthy devices on periodic polling and throttle UDP retries
@@ -381,6 +401,11 @@ class CozyLifeCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def async_close(self) -> None:
         """Release the device reader owned by this config entry."""
         self._closed = True
+        initial = getattr(self, "_initial_refresh_task", None)
+        self._initial_refresh_task = None
+        if initial is not None and initial is not asyncio.current_task():
+            initial.cancel()
+            await asyncio.gather(initial, return_exceptions=True)
         probe = getattr(self, "_address_task", None)
         if probe and not probe.done():
             probe.cancel()

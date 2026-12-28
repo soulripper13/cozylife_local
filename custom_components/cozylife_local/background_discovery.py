@@ -236,9 +236,23 @@ class CozyLifeBackgroundDiscovery:
             return None
         return any(target in network for network in self._enabled_ipv4_networks)
 
-    def get_diagnostic_data(self, target: str | None) -> dict[str, object]:
-        """Summarize broadcast visibility without local network identifiers."""
+    def get_diagnostic_data(
+        self, target: str | None, *, device_id: str | None = None
+    ) -> dict[str, object]:
+        """Separate integration-wide UDP activity from this device's evidence."""
         protocol = self._protocol
+        cached = self._devices.get(device_id) if device_id else None
+        announcement = None
+        if device_id:
+            announcement = {
+                "received": cached is not None,
+                "age_seconds": (
+                    max(0.0, time.monotonic() - cached[1]) if cached else None
+                ),
+                "matches_configured_address": (
+                    cached[0].ip_address == target if cached else None
+                ),
+            }
         return {
             "running": self.is_running,
             "broadcast_targets": len(self._broadcast_addresses),
@@ -250,6 +264,7 @@ class CozyLifeBackgroundDiscovery:
                 protocol.datagrams_received if protocol is not None else 0
             ),
             "accepted_announcements": self._announcements_received,
+            "device_announcement": announcement,
         }
 
     async def async_stop(self) -> None:

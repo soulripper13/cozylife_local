@@ -13,6 +13,8 @@ from datetime import timedelta
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 COMPONENT_DIR = Path(__file__).parents[1] / "custom_components" / "cozylife_local"
 
 
@@ -285,7 +287,10 @@ def test_setup_failure_and_cancellation_release_device_and_debug_state() -> None
     async def exercise(error, with_coordinator):
         discovery = types.SimpleNamespace(is_running=True, unregister_device=Mock(),
                                           unregister_address=Mock())
-        device = types.SimpleNamespace(device_id="test", async_close=AsyncMock())
+        device = types.SimpleNamespace(
+            device_id="test", async_close=AsyncMock(),
+            get_transport_diagnostics=Mock(return_value={
+                "connected": False, "last_error": None}))
         coordinator = types.SimpleNamespace(async_close=AsyncMock())
         hass = types.SimpleNamespace(data={"cozylife_local": {"discovery": discovery}})
         entry = types.SimpleNamespace(options={}, data={"ip_address": "192.0.2.1"},
@@ -299,7 +304,8 @@ def test_setup_failure_and_cancellation_release_device_and_debug_state() -> None
                          _DEBUG_ENTRY_IDS="debug", DISCOVERY_CONTROLLER_ENTRY_TYPE="controller",
                          _refresh_debug_logging=Mock(), _remove_debug_entry=remove,
                          _LOGGER=Mock(), async_load_model_catalog=AsyncMock(),
-                         CozyLifeDevice=Mock(return_value=device), _async_setup_device_entry=fail)
+                         CozyLifeDevice=Mock(return_value=device), _async_setup_device_entry=fail,
+                         DATA_SETUP_FAILURES="setup_failures", time=__import__("time"))
         exec(compile(ast.Module(body=[setup], type_ignores=[]), "setup-test", "exec"), namespace)
         try:
             await namespace["_async_load_entry"](hass, entry)
@@ -432,7 +438,8 @@ def _load_coordinator():
     update_coordinator = types.ModuleType("homeassistant.helpers.update_coordinator")
 
     class DataUpdateCoordinator:
-        def __init__(self, *_args, name=None, update_interval=None, **_kwargs) -> None:
+        def __init__(self, hass, *_args, name=None, update_interval=None, **_kwargs) -> None:
+            self.hass = hass
             self.name = name
             self.update_interval = update_interval
             self.last_update_success = True
@@ -3206,7 +3213,8 @@ def test_schedule_entity_migration_removes_only_retired_entities() -> None:
     ]
 
 
-def test_powered_setup_waits_for_state_and_retries_on_cached_announcement() -> None:
+@pytest.mark.parametrize("eager", [False, True])
+def test_powered_setup_waits_for_state_and_retries_on_cached_announcement(eager) -> None:
     """An empty cache and a successful write cannot make a new device healthy."""
     from unittest.mock import AsyncMock, Mock
 
@@ -3249,7 +3257,8 @@ def test_powered_setup_waits_for_state_and_retries_on_cached_announcement() -> N
         tasks = []
 
         def create_task(coro):
-            task = asyncio.create_task(coro)
+            task = asyncio.Task(
+                coro, loop=asyncio.get_running_loop(), eager_start=eager)
             tasks.append(task)
             return task
 
@@ -3257,6 +3266,7 @@ def test_powered_setup_waits_for_state_and_retries_on_cached_announcement() -> N
             data={"cozylife_local": {}},
             config_entries=types.SimpleNamespace(async_forward_entry_setups=AsyncMock()),
             async_create_task=create_task,
+            async_create_background_task=lambda coro, _name: create_task(coro),
         )
 
         def register_device(_did, _entry_id, callback):

@@ -51,12 +51,17 @@ class CozyLifeDevice:
         self._reader_task: Optional[asyncio.Task[None]] = None
         self._connection_generation = 0
         self._probing_address = False
+        self._address_probe: dict[str, Any] | None = None
         self._next_probe_at = 0.0
         self._connection_lock: Optional[asyncio.Lock] = None
         self._scene_lock = asyncio.Lock()
         self._scene_request: tuple[str, str] | None = None
         self._status_lock: Optional[asyncio.Lock] = None
         self._last_transport_error: Optional[str] = None
+        self._last_transport_error_stage: str | None = None
+        self._last_transport_error_at: float | None = None
+        self._connection_attempts = 0
+        self._last_connection_attempt_at: float | None = None
         self.last_properties_request_failure: str | None = None
         self._tcp_user_timeout_ms: int | None = None
         self.last_frame_received_at: float | None = None
@@ -117,6 +122,32 @@ class CozyLifeDevice:
         """Return the latest local TCP failure for diagnostics."""
         return self._last_transport_error
 
+    def get_transport_diagnostics(self) -> dict[str, Any]:
+        """Return a safe snapshot even when setup cannot retain this device."""
+        return {
+            "log_context": self.log_context,
+            "connected_meaning": (
+                "Local socket is open; this does not confirm device responsiveness"
+            ),
+            "connected": self.is_connected,
+            "connection_attempts": self._connection_attempts,
+            "last_connection_attempt_at": self._last_connection_attempt_at,
+            "last_frame_received_at": self.last_frame_received_at,
+            "last_error": self._last_transport_error,
+            "last_error_stage": self._last_transport_error_stage,
+            "last_error_at": self._last_transport_error_at,
+            "address_verification": (
+                {**self._address_probe, "pending": self._probing_address}
+                if self._address_probe is not None else None
+            ),
+        }
+
+    def _record_transport_error(self, error: str, stage: str) -> None:
+        """Keep only a safe error class and stage, never an exception payload."""
+        self._last_transport_error = error
+        self._last_transport_error_stage = stage
+        self._last_transport_error_at = time.time()
+
     @property
     def is_connected(self) -> bool:
         """Return whether the persistent local TCP writer remains usable."""
@@ -144,6 +175,12 @@ class CozyLifeDevice:
         identity = self._device_id, self._pid
         if self._device_id:
             self._probing_address = True
+            probe = {
+                "candidate_address_label": device_log_label(ip_address),
+                "attempts": 0, "last_attempt_at": None,
+                "last_error": None, "last_error_stage": None,
+            }
+            self._address_probe = probe
             retry_delay = 1.0 if retry_sleeping else 5.0
             try:
                 while True:
@@ -159,8 +196,14 @@ class CozyLifeDevice:
                     candidate = CozyLifeDevice(ip_address)
                     candidate._pid = self._pid
                     candidate._log_identity = self._device_id
+                    probe["attempts"] += 1
+                    probe["last_attempt_at"] = time.time()
                     try:
                         info = await candidate._send_receive(CMD_INFO, {})
+                        if generation == self._connection_generation:
+                            evidence = candidate.get_transport_diagnostics()
+                            probe["last_error"] = evidence["last_error"]
+                            probe["last_error_stage"] = evidence["last_error_stage"]
                     finally:
                         self._next_probe_at = time.monotonic() + retry_delay
                         await candidate.async_close()
@@ -172,6 +215,11 @@ class CozyLifeDevice:
                     or info.get("did") != self._device_id
                     or (self._pid and info.get("pid") != self._pid)
                 ):
+                    if generation == self._connection_generation:
+                        probe["last_error"] = (
+                            "IdentityMismatch" if info is not None else
+                            probe["last_error"] or "NoIdentityReply"
+                        )
                     return False
             finally:
                 self._probing_address = False
@@ -245,14 +293,17 @@ class CozyLifeDevice:
                 return
             try:
                 self._raw_logger.debug("Opening persistent CozyLife socket")
+                self._connection_attempts += 1
+                self._last_connection_attempt_at = time.time()
                 reader, writer = await asyncio.wait_for(
                     asyncio.open_connection(self._ip_address, COZYLIFE_PORT),
                     timeout=self._timeout if timeout is None else timeout,
                 )
             except (asyncio.TimeoutError, ConnectionRefusedError, OSError) as err:
-                self._last_transport_error = type(err).__name__
+                if generation == self._connection_generation:
+                    self._record_transport_error(type(err).__name__, "connect")
+                    self._disconnect()
                 self._raw_logger.debug("Could not open CozyLife socket: %s", type(err).__name__)
-                self._disconnect()
                 raise
 
             if generation != self._connection_generation:
@@ -268,17 +319,22 @@ class CozyLifeDevice:
                         tcp_socket.setsockopt(
                             socket.IPPROTO_TCP, option, self._tcp_user_timeout_ms
                         )
-                    except OSError:
+                    except OSError as err:
                         writer.close()
                         self._reader = None
+                        self._record_transport_error(type(err).__name__, "socket_options")
                         raise
             self._writer = writer
+            self._last_transport_error = None
+            self._last_transport_error_stage = None
+            self._last_transport_error_at = None
+            self._raw_logger.debug("Connected persistent CozyLife socket")
+            # An eager reader can observe EOF before create_task returns.
+            # Reset connect evidence first so it cannot erase that newer error.
             self._reader_task = asyncio.create_task(
                 self._read_frames(reader, writer),
                 name="cozylife-reader",
             )
-            self._last_transport_error = None
-            self._raw_logger.debug("Connected persistent CozyLife socket")
 
     def _disconnect(self) -> None:
         """Close the socket and release callers waiting for a response."""
@@ -314,9 +370,14 @@ class CozyLifeDevice:
             except asyncio.CancelledError:
                 pass
 
-    def _disconnect_if_current(self, writer: asyncio.StreamWriter | None) -> None:
-        """A failed operation may retire only the session it actually used."""
+    def _disconnect_if_current(
+        self, writer: asyncio.StreamWriter | None, *,
+        error: str | None = None, stage: str | None = None,
+    ) -> None:
+        """A failed operation may alter only the session it actually used."""
         if writer is not None and self._writer is writer:
+            if error is not None and stage is not None:
+                self._record_transport_error(error, stage)
             self._disconnect()
 
     async def _read_frames(
@@ -325,10 +386,12 @@ class CozyLifeDevice:
         writer: asyncio.StreamWriter,
     ) -> None:
         """Continuously dispatch CRLF-framed device traffic from one socket."""
+        failure = None
         try:
             while True:
                 raw_frame = await reader.readline()
                 if not raw_frame:
+                    failure = "EOFError"
                     self._raw_logger.debug("Persistent CozyLife socket reached EOF")
                     return
                 if self._reader is not reader or self._writer is not writer:
@@ -393,11 +456,14 @@ class CozyLifeDevice:
                         self._logger.exception(
                             "Error dispatching CozyLife frame",
                         )
-        except (ConnectionError, OSError) as err:
-            self._logger.debug("Persistent CozyLife connection ended: %s", type(err).__name__)
+        except (OSError, ValueError) as err:
+            # StreamReader also raises ValueError for an overlong frame. Do not
+            # leave that as an unobserved failed reader task during unload.
+            failure = type(err).__name__
+            self._logger.debug("Persistent CozyLife connection ended: %s", failure)
         finally:
             if self._reader is reader and self._writer is writer:
-                self._disconnect()
+                self._disconnect_if_current(writer, error=failure, stage="read")
 
     async def _send_receive(self, cmd: int, payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         """Send a frame through the persistent reader-owned connection."""
@@ -426,13 +492,15 @@ class CozyLifeDevice:
                 # A persistent socket whose peer stopped answering is not a
                 # usable transport for the next request.  Discard it so the
                 # next attempt performs a clean local reconnect.
-                self._disconnect_if_current(writer)
+                self._disconnect_if_current(
+                    writer, error="TimeoutError", stage="response"
+                )
                 return None
             finally:
                 self._pending_responses.pop(sent_sn, None)
         except (asyncio.TimeoutError, ConnectionRefusedError, OSError) as err:
             self._raw_logger.debug("CozyLife request transport failure: %s", type(err).__name__)
-            self._disconnect_if_current(writer)
+            self._disconnect_if_current(writer, error=type(err).__name__, stage="write")
             return None
         finally:
             if sent_sn is not None:
@@ -462,8 +530,8 @@ class CozyLifeDevice:
             writer.write(encoded_message)
             await asyncio.wait_for(writer.drain(), timeout=self._timeout)
             return True
-        except (asyncio.TimeoutError, ConnectionRefusedError, OSError):
-            self._disconnect_if_current(writer)
+        except (asyncio.TimeoutError, ConnectionRefusedError, OSError) as err:
+            self._disconnect_if_current(writer, error=type(err).__name__, stage="write")
             return False
 
     def _create_message(self, cmd: int, payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -672,7 +740,7 @@ class CozyLifeDevice:
             if track_properties_response:
                 stage = "TCP connect" if writer is None else "TCP write"
                 self.last_properties_request_failure = f"{stage}: {type(err).__name__}"
-            self._disconnect_if_current(writer)
+            self._disconnect_if_current(writer, error=type(err).__name__, stage="write")
             if (
                 retry_dropped_socket
                 and isinstance(
