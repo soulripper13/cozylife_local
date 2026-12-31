@@ -1,6 +1,5 @@
-# CozyLife Local for Home Assistant
-
 <div align="center">
+<img src="assets/brand/logo.png" srcset="assets/brand/logo.png 1x, assets/brand/logo@2x.png 2x" alt="CozyLife Local for Home Assistant" width="600" style="max-width: 100%; height: auto; display: block; margin: 0 auto 12px;">
 
 [![Marketplace Default](https://img.shields.io/badge/Marketplace-Default-orange?style=for-the-badge)](https://github.com/hacs/default)
 [![GitHub Release](https://img.shields.io/github/release/soulripper13/cozylife_local.svg?style=for-the-badge)](https://github.com/soulripper13/cozylife_local/releases)
@@ -12,7 +11,7 @@
 [![Donate via PayPal](https://img.shields.io/badge/PayPal-Donate-00457C?style=for-the-badge&logo=paypal&logoColor=white)](https://paypal.me/SKatoaroo)
 
 <br>
-  <img src="https://raw.githubusercontent.com/soulripper13/cozylife_local/main/assets/hero_banner.jpeg" alt="CozyLife Local Hero Banner" width="100%">
+  <img src="https://raw.githubusercontent.com/soulripper13/cozylife_local/main/assets/hero_banner.jpeg" alt="CozyLife Local Hero Banner" width="100%" style="max-width: 100%; height: auto;">
   <br><br>
   <strong>A premium, 100% local Home Assistant integration for CozyLife smart devices. Control your switches, lights, smart plugs, and environment sensors without any cloud dependency.</strong>
 </div>
