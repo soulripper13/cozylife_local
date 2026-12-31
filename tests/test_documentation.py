@@ -19,7 +19,7 @@ def test_documentation_describes_current_transport_and_schedule_behavior() -> No
         encoding="utf-8"
     )
 
-    assert "HACS-Default" not in readme
+    assert "github.com/hacs/default" in readme
     assert "every 500 ms" not in readme
     assert "every 500 ms" not in setup
     assert "every 10 seconds" in readme
