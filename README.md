@@ -1,8 +1,5 @@
 <div align="center">
-
-<img src="assets/brand/logo.png" srcset="assets/brand/logo.png 1x, assets/brand/logo@2x.png 2x" alt="CozyLife Local for Home Assistant" width="600" style="max-width: 100%; height: auto;">
-
-<br><br>
+<img src="assets/brand/logo.png" srcset="assets/brand/logo.png 1x, assets/brand/logo@2x.png 2x" alt="CozyLife Local for Home Assistant" width="600" style="max-width: 100%; height: auto; display: block; margin: 0 auto 12px;">
 
 [![Marketplace Default](https://img.shields.io/badge/Marketplace-Default-orange?style=for-the-badge)](https://github.com/hacs/default)
 [![GitHub Release](https://img.shields.io/github/release/soulripper13/cozylife_local.svg?style=for-the-badge)](https://github.com/soulripper13/cozylife_local/releases)
