@@ -12,14 +12,6 @@
   <img src="https://raw.githubusercontent.com/soulripper13/cozylife_local/main/assets/hero_banner.jpeg" alt="CozyLife Local Hero Banner" width="100%">
   <br><br>
   <strong>A premium, 100% local Home Assistant integration for CozyLife smart devices. Control your switches, lights, smart plugs, and environment sensors without any cloud dependency.</strong>
-  <br><br> 
-  
-  <a href="https://my.home-assistant.io/redirect/hacs_repository/?owner=soulripper13&repository=cozylife_local&category=integration">
-    <img src="https://my.home-assistant.io/badges/hacs_repository.svg" alt="Open Repository in Marketplace">
-  </a>
-  <a href="https://my.home-assistant.io/redirect/config_flow_start/?domain=cozylife_local">
-    <img src="https://my.home-assistant.io/badges/config_flow_start.svg" alt="Add Integration">
-  </a>
 </div>
 
 ---
@@ -80,7 +72,11 @@ For complete, detailed instructions on onboarding new hardware, configuring your
 
 CozyLife Local is in the default Marketplace catalog.
 
-1. Use the **Open Repository** button above, or search for **CozyLife Local** in Marketplace.
+<a href="https://my.home-assistant.io/redirect/hacs_repository/?owner=soulripper13&repository=cozylife_local&category=integration">
+  <img src="https://my.home-assistant.io/badges/hacs_repository.svg" alt="Open Repository in Marketplace">
+</a>
+
+1. Use the button above, or search for **CozyLife Local** in Marketplace.
 2. Select **Download** and choose the version you want to install. Enable pre-releases only if you want to test one.
 3. Restart Home Assistant.
 
@@ -93,6 +89,10 @@ Download the `cozylife_local.zip` asset from the chosen GitHub release, extract 
 ## Configuration
 
 Once Marketplace has completed installation and Home Assistant has restarted:
+
+<a href="https://my.home-assistant.io/redirect/config_flow_start/?domain=cozylife_local">
+  <img src="https://my.home-assistant.io/badges/config_flow_start.svg" alt="Add Integration">
+</a>
 
 1. Navigate to `Settings` ➔ `Devices & Services`.
 2. Click `+ ADD INTEGRATION` in the bottom-right.
