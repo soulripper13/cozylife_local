@@ -1,6 +1,8 @@
-# CozyLife Local for Home Assistant
-
 <div align="center">
+
+<img src="assets/brand/logo.png" alt="CozyLife Local for Home Assistant" width="600">
+
+<br><br>
 
 [![Marketplace Default](https://img.shields.io/badge/Marketplace-Default-orange?style=for-the-badge)](https://github.com/hacs/default)
 [![GitHub Release](https://img.shields.io/github/release/soulripper13/cozylife_local.svg?style=for-the-badge)](https://github.com/soulripper13/cozylife_local/releases)
