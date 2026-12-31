@@ -393,15 +393,33 @@ class CozyLifeConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             },
         )
 
+    @classmethod
+    @callback
+    def async_supports_options_flow(
+        cls, config_entry: config_entries.ConfigEntry
+    ) -> bool:
+        """Offer Configure only when this entry has settings to change."""
+        return _entry_has_options(config_entry)
+
     @staticmethod
     @callback
     def async_get_options_flow(
         config_entry: config_entries.ConfigEntry,
-    ) -> "CozyLifeOptionsFlow | None":
+    ) -> "CozyLifeOptionsFlow":
         """Create the options flow for this entry."""
-        if config_entry.data.get("entry_type") == DISCOVERY_CONTROLLER_ENTRY_TYPE:
-            return None
         return CozyLifeOptionsFlow()
+
+
+def _entry_has_options(entry: config_entries.ConfigEntry) -> bool:
+    """Return whether this entry has options the user can change."""
+    if entry.data.get("entry_type") == DISCOVERY_CONTROLLER_ENTRY_TYPE:
+        return False
+    pid = entry.data.get("pid")
+    dpids = entry.data.get("dpids") or []
+    classification = classify_device(pid, entry.data.get("device_type_code"), dpids)
+    if classification.is_environment_sensor:
+        return True
+    return classification.is_light and TEMP in {str(dpid) for dpid in dpids}
 
 
 # Older Home Assistant versions use the entry listener registered at setup.
@@ -462,6 +480,9 @@ class CozyLifeOptionsFlow(_OptionsFlowBase):
                 errors["max_kelvin"] = "invalid_kelvin_range"
             else:
                 return self.async_create_entry(title="", data=options)
+
+        if not schema_fields:
+            return self.async_abort(reason="no_options")
 
         return self.async_show_form(
             step_id="init",

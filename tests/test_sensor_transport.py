@@ -3411,7 +3411,47 @@ def test_options_flow_is_entry_scoped_and_preserves_saved_settings() -> None:
         controller = types.SimpleNamespace(
             data={"entry_type": "discovery_controller"}, options={"enable_debug": True}
         )
-        assert config_flow.CozyLifeConfigFlow.async_get_options_flow(controller) is None
+        assert (
+            config_flow.CozyLifeConfigFlow.async_supports_options_flow(controller)
+            is False
+        )
+        controller_flow = config_flow.CozyLifeConfigFlow.async_get_options_flow(controller)
+        assert controller_flow is not None
+
+        switch = types.SimpleNamespace(
+            data={"pid": "c5II5l", "device_type_code": "02", "dpids": ["1", "3"]},
+            options={},
+        )
+        with patch.object(
+            config_flow,
+            "classify_device",
+            return_value=types.SimpleNamespace(
+                is_environment_sensor=False, is_light=False
+            ),
+        ):
+            assert (
+                config_flow.CozyLifeConfigFlow.async_supports_options_flow(switch)
+                is False
+            )
+            switch_flow = config_flow.CozyLifeConfigFlow.async_get_options_flow(switch)
+            switch_flow.config_entry = switch
+            switch_flow.async_abort = lambda **kwargs: kwargs
+            assert await switch_flow.async_step_init() == {"reason": "no_options"}
+
+        sensor_entry = types.SimpleNamespace(
+            data={"pid": "Z4tRml", "dpids": ["8", "4"]}, options={}
+        )
+        with patch.object(
+            config_flow,
+            "classify_device",
+            return_value=types.SimpleNamespace(
+                is_environment_sensor=True, is_light=False
+            ),
+        ):
+            assert (
+                config_flow.CozyLifeConfigFlow.async_supports_options_flow(sensor_entry)
+                is True
+            )
 
         sensor = make_flow(
             {"pid": "Z4tRml", "dpids": ["8", "4"]}, {"temperature_radius": 1.5},
@@ -3462,8 +3502,10 @@ def test_color_temperature_options_show_legacy_values_and_validate_range() -> No
         }
 
         entry.data["dpids"] = ["1", "4"]
-        form = await flow.async_step_init()
-        assert set(form["data_schema"][0]) == set()
+        assert config_flow.CozyLifeConfigFlow.async_supports_options_flow(entry) is False
+        flow.async_abort = lambda **kwargs: kwargs
+        aborted = await flow.async_step_init()
+        assert aborted == {"reason": "no_options"}
 
     with patch.object(
         config_flow, "classify_device",

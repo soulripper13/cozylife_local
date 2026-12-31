@@ -66,6 +66,9 @@
     },
     "error": {
       "invalid_kelvin_range": "The maximum color temperature must be higher than the minimum."
+    },
+    "abort": {
+      "no_options": "This device has no options."
     }
   }
 }
