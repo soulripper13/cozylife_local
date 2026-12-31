@@ -1,5 +1,3 @@
-# CozyLife Local: Device Reference
-
 ## Switches and Metered Plugs
 
 ### Wall Switches
